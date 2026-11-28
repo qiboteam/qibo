@@ -3393,9 +3393,10 @@ class Backend:
         # the results are saved in the circuit._final_state
         # that are used inside the calculation of the expectation
         # values
+        # a constant observable has no terms to measure, hence no circuit to execute
         if len(rotated_circuits) > 1:
             _ = self.execute_circuits(rotated_circuits, nshots=nshots)
-        else:
+        elif len(rotated_circuits) == 1:
             _ = self.execute_circuit(rotated_circuits[0], nshots=nshots)
 
         # construct the expectation value for each diagonal term
