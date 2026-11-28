@@ -333,6 +333,27 @@ def test_hamiltonian_expectation_from_samples_factor_order(backend):
 
 
 @pytest.mark.parametrize("density_matrix", [False, True])
+def test_hamiltonian_expectation_from_samples_constant(backend, density_matrix):
+    """A constant observable ``c * I`` has expectation ``c`` on any state, sampled or not."""
+    from qibo.symbols import I
+
+    circuit = Circuit(2, density_matrix=density_matrix)
+    circuit.add(gates.X(0))
+    circuit.add(gates.H(1))
+    for form, target in (
+        (sympy.Rational(-5, 4), -1.25),
+        (sympy.Integer(0), 0.0),
+        (2 * I(0, backend=backend), 2.0),
+        (1 + 2 * I(0, backend=backend) * I(1, backend=backend), 3.0),
+    ):
+        hamiltonian = SymbolicHamiltonian(form, nqubits=2, backend=backend)
+        for nshots in (1, 100):
+            from_samples = hamiltonian.expectation(circuit, nshots=nshots)
+            backend.assert_allclose(from_samples, target, atol=1e-10)
+        backend.assert_allclose(hamiltonian.expectation(circuit), target, atol=1e-10)
+
+
+@pytest.mark.parametrize("density_matrix", [False, True])
 def test_symbolic_hamiltonian_abstract_symbol_ev(backend, density_matrix):
     from qibo.symbols import Symbol, X
 
