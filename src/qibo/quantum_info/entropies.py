@@ -6,7 +6,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from qibo.backends import Backend, _check_backend
-from qibo.config import PRECISION_TOL, raise_error
+from qibo.config import EIGVAL_CUTOFF, PRECISION_TOL, raise_error
 from qibo.quantum_info.linalg_operations import matrix_power, partial_trace
 from qibo.quantum_info.metrics import impurity, purity
 
@@ -621,42 +621,37 @@ def relative_von_neumann_entropy(
     if base <= 0.0 or base == 1.0:
         raise_error(ValueError, "log base must be positive and not equal to 1.")
 
-    threshold_state = backend.cast(
-        purity(state, backend=backend) - 1.0, dtype=backend.float64
-    )
-    threshold_target = backend.cast(
-        purity(target, backend=backend) - 1.0, dtype=backend.float64
-    )
-    if (
-        backend.abs(threshold_state) <= PRECISION_TOL
-        and backend.abs(threshold_target) <= PRECISION_TOL
-    ):
-        return 0.0
-
     if len(state.shape) == 1:
-        state = backend.outer(state, backend.conj(state.T))
+        state = backend.outer(state, backend.conj(state))
 
     if len(target.shape) == 1:
-        target = backend.outer(target, backend.conj(target.T))
+        target = backend.outer(target, backend.conj(target))
 
-    eigs_state = backend.eigenvalues(state)
-    eigs_target = backend.eigenvalues(target)
+    log_base = math.log2(base)
 
-    logs_state = backend.where(
-        backend.real(eigs_state) > 0.0,
-        backend.log2(eigs_state) / math.log2(base),
-        0.0,
+    eigs_state = backend.real(backend.eigenvalues(state))
+    logs_state = (
+        backend.log2(backend.where(eigs_state > EIGVAL_CUTOFF, eigs_state, 1.0))
+        / log_base
+    )
+    tr_state_log_state = backend.sum(eigs_state * logs_state)
+
+    eigs_target, vecs_target = backend.eigenvectors(target)
+    eigs_target = backend.real(eigs_target)
+    weights = backend.real(
+        backend.sum(backend.conj(vecs_target) * (state @ vecs_target), axis=0)
+    )
+    logs_target = backend.where(
+        eigs_target > EIGVAL_CUTOFF,
+        backend.log2(backend.where(eigs_target > EIGVAL_CUTOFF, eigs_target, 1.0))
+        / log_base,
+        -math.inf,
+    )
+    tr_state_log_target = backend.sum(
+        weights * backend.where(weights > EIGVAL_CUTOFF, logs_target, 0.0)
     )
 
-    relative = backend.where(
-        backend.real(eigs_target) > 0.0,
-        backend.log2(eigs_target) / math.log2(base),
-        0.0,
-    )
-    relative = -backend.sum(eigs_state * relative)
-    relative -= backend.sum(eigs_state * logs_state)
-
-    return backend.real(relative)
+    return backend.real(tr_state_log_state - tr_state_log_target)
 
 
 def mutual_information(
