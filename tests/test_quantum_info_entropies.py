@@ -479,6 +479,12 @@ def test_relative_von_neumann_entropy(backend, base):
     backend.assert_allclose(rel_entropy, 2 / float(np.log2(base)), atol=1e-5)
 
 
+def test_mutual_information_default_backend():
+    # Each qubit of a Bell pair has one bit of entropy and the pair is pure.
+    bell = np.array([1, 0, 0, 1], dtype=complex) / np.sqrt(2)
+    np.testing.assert_allclose(mutual_information(bell, [0]), 2.0)
+
+
 @pytest.mark.parametrize("base", [2, 10, np.e, 5])
 def test_mutual_information(backend, base):
     with pytest.raises(ValueError):

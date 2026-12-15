@@ -687,6 +687,7 @@ def mutual_information(
     Returns:
         float: Mutual information :math:`I(\\rho)` of ``state`` :math:`\\rho`.
     """
+    backend = _check_backend(backend)
     nqubits = math.log2(len(state))
 
     if not nqubits.is_integer():
