@@ -154,7 +154,7 @@ def test_block_encoding_circuit_symbolic_terms(backend, form):
         expression = 0.4 * Symbol(0, projector) * X(1) + Z(0)
     hamiltonian = hamiltonians.SymbolicHamiltonian(expression, backend=backend)
 
-    circuit, alpha, nauxiliary = block_encoding_circuit(
+    circuit, alpha, _ = block_encoding_circuit(
         hamiltonian, method="lcu", backend=backend
     )
 
