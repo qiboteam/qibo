@@ -3,12 +3,14 @@ from numpy.typing import ArrayLike
 from qibo import gates
 from qibo.backends import Backend, _check_backend
 from qibo.config import raise_error
+from qibo.hamiltonians import Hamiltonian, SymbolicHamiltonian
+from qibo.models.algorithms._pauli_helpers import _pauli_terms
 from qibo.models.algorithms.lcu import lcu_circuit
 from qibo.models.circuit import Circuit
 
 
 def block_encoding_circuit(
-    matrix: ArrayLike,
+    matrix: ArrayLike | Hamiltonian | SymbolicHamiltonian,
     method: str = "dense",
     alpha: float | None = None,
     backend: Backend = None,
@@ -21,7 +23,10 @@ def block_encoding_circuit(
     its unitary in which the auxiliary qubits start and end in :math:`\\ket{0}` is
     :math:`A / \\alpha`, where :math:`\\alpha` is a normalization. This is a block encoding as in
     Definition 24 of Ref. [1], with zero error, and the zero padding is the embedding of
-    that reference. Both methods have a cost that grows exponentially with :math:`n`.
+    that reference. ``matrix`` can also be a Hamiltonian, whose matrix is :math:`A`.
+    Both methods have a cost that grows exponentially with :math:`n`, except for
+    ``method="lcu"`` with a :class:`qibo.hamiltonians.SymbolicHamiltonian` made of
+    Pauli symbols, whose Pauli strings are read from its terms.
 
     - ``method="dense"``: :math:`a = 1`. With :math:`B = A / \\alpha`, whose singular
       values are at most one, the circuit is a single gate for the unitary dilation
@@ -45,12 +50,15 @@ def block_encoding_circuit(
         Encode :math:`X / 2`, with :math:`X` the Pauli-:math:`X` matrix. The
         amplitudes with the auxiliary qubits in :math:`\\ket{0}` are those of
         :math:`\\ket{1} / 2` for the dense method, and those of :math:`\\ket{1}`
-        for the LCU method, whose normalization is :math:`1 / 2`.
+        for the LCU method, whose normalization is :math:`1 / 2`, also when the matrix
+        is given as a symbolic Hamiltonian.
 
         .. testcode::
 
             from qibo import get_backend
+            from qibo.hamiltonians import SymbolicHamiltonian
             from qibo.models import block_encoding_circuit
+            from qibo.symbols import X
 
             backend = get_backend()
 
@@ -64,13 +72,21 @@ def block_encoding_circuit(
             state = circuit().state()[:2]
             print(backend.allclose(state, backend.cast([0.0, 1.0])), alpha, nauxiliary)
 
+            hamiltonian = SymbolicHamiltonian(0.5 * X(0))
+            circuit, alpha, nauxiliary = block_encoding_circuit(hamiltonian, method="lcu")
+            state = circuit().state()[:2]
+            print(backend.allclose(state, backend.cast([0.0, 1.0])), alpha, nauxiliary)
+
         .. testoutput::
 
             True 1.0 1
             True 0.5 1
+            True 0.5 1
 
     Args:
-        matrix (ArrayLike): square matrix :math:`A`.
+        matrix (ArrayLike or :class:`qibo.hamiltonians.Hamiltonian` or
+            :class:`qibo.hamiltonians.SymbolicHamiltonian`): square matrix :math:`A`,
+            or Hamiltonian.
         method (str, optional): ``"dense"`` for the unitary dilation or ``"lcu"`` for the
             linear combination of unitaries of the Pauli strings. Defaults to ``"dense"``.
         alpha (float, optional): normalization :math:`\\alpha` if ``method="dense"``,
@@ -100,16 +116,23 @@ def block_encoding_circuit(
     if method not in ("dense", "lcu"):
         raise_error(ValueError, f"Unknown ``method`` {method}. Use 'dense' or 'lcu'.")
 
-    matrix = backend.cast(matrix, dtype="complex128")
+    if method == "lcu" and alpha is not None:
+        raise_error(ValueError, "``alpha`` is not used if ``method='lcu'``.")
 
+    if method == "lcu" and isinstance(matrix, SymbolicHamiltonian):
+        nqubits = matrix.nqubits
+        terms = _pauli_terms(matrix, None, "matrix", backend=backend)
+        return _pauli_lcu(terms, nqubits, backend)
+
+    if isinstance(matrix, (Hamiltonian, SymbolicHamiltonian)):
+        matrix = matrix.matrix
+
+    matrix = backend.cast(matrix, dtype="complex128")
     if len(matrix.shape) != 2 or matrix.shape[0] != matrix.shape[1]:
         raise_error(
             ValueError,
             f"``matrix`` must be square, but has shape {tuple(matrix.shape)}.",
         )
-
-    if method == "lcu" and alpha is not None:
-        raise_error(ValueError, "``alpha`` is not used if ``method='lcu'``.")
 
     norm = float(backend.matrix_norm(matrix, order=2))
     if alpha is None:
@@ -144,20 +167,22 @@ def block_encoding_circuit(
         ) / (2**nqubits)
 
         magnitudes = backend.abs(coefficients)
-        terms = backend.nonzero(magnitudes > 1e-12 * backend.max(magnitudes))[0]
-        if len(terms) == 0:
+        indices = backend.nonzero(magnitudes > 1e-12 * backend.max(magnitudes))[0]
+        if len(indices) == 0:
             raise_error(ValueError, "``matrix`` must have a non-zero element.")
 
-        unitaries = []
-        for term in terms:
-            unitary = Circuit(nqubits)
-            for qubit in range(nqubits):
-                pauli = (int(term) // 4 ** (nqubits - 1 - qubit)) % 4
-                if pauli > 0:
-                    unitary.add((gates.X, gates.Y, gates.Z)[pauli - 1](qubit))
-            unitaries.append(unitary)
+        terms = []
+        for index in indices:
+            # the base-four digits of the index, from the last qubit to the first
+            remainder = int(index)
+            letters = []
+            for _ in range(nqubits):
+                remainder, digit = divmod(remainder, 4)
+                letters.append("IXYZ"[digit])
+            pauli = "".join(reversed(letters))
+            terms.append((pauli, coefficients[index]))
 
-        return lcu_circuit(unitaries, coefficients[terms], backend=backend)
+        return _pauli_lcu(terms, nqubits, backend)
 
     matrix = matrix / alpha
 
@@ -180,3 +205,34 @@ def block_encoding_circuit(
     circuit.add(gates.Unitary(dilation, *range(nqubits + 1)))
 
     return circuit, float(alpha), 1
+
+
+def _pauli_lcu(
+    terms: list[tuple[str, complex]], nqubits: int, backend: Backend
+) -> tuple[Circuit, float, int]:
+    """Creates the linear combination of unitaries of a sum of Pauli strings.
+
+    Args:
+        terms (list): tuples ``(pauli, coefficient)`` of the Pauli strings and their
+            complex coefficients. The :math:`j`-th letter of the string, among ``"IXYZ"``,
+            is the Pauli matrix applied to the :math:`j`-th qubit.
+        nqubits (int): number of qubits of the Pauli strings.
+        backend (:class:`qibo.backends.abstract.Backend`): backend to be used in the
+            calculation.
+
+    Returns:
+        tuple: outputs of :func:`qibo.models.lcu_circuit`, which are the circuit, the
+        normalization :math:`\\sum_{i} |c_{i}|`, and the number of auxiliary qubits.
+    """
+    unitaries, coefficients = [], []
+    for pauli, coefficient in terms:
+        unitary = Circuit(nqubits)
+        for qubit, letter in enumerate(pauli):
+            if letter != "I":
+                unitary.add(getattr(gates, letter)(qubit))
+        unitaries.append(unitary)
+        coefficients.append(coefficient)
+
+    coefficients = backend.cast(coefficients, dtype="complex128")
+
+    return lcu_circuit(unitaries, coefficients, backend=backend)
