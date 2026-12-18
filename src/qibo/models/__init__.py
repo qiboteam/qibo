@@ -1,5 +1,6 @@
 from qibo.models import hep
 from qibo.models.algorithms import (
+    BAE,
     DH,
     DKRS,
     FPQAA,
@@ -35,7 +36,6 @@ from qibo.models.algorithms import (
     Simon,
     Trotter,
     amplification_operator,
-    BAE,
     block_encoding_circuit,
     hadamard_test,
     hybrid_input_output,
@@ -80,6 +80,7 @@ from qibo.models.variational import AAVQE, FALQON, QAOA, VQE
 
 __all__ = [
     "AAVQE",
+    "BAE",
     "CDR",
     "DH",
     "DKRS",
@@ -124,7 +125,6 @@ __all__ = [
     "StateEvolution",
     "Trotter",
     "amplification_operator",
-    "BAE",
     "binary_encoder",
     "block_encoding_circuit",
     "comp_basis_encoder",

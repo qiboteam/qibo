@@ -5,7 +5,7 @@ import math
 import pytest
 
 from qibo import Circuit, gates, models
-from qibo.models import QAE, BAE
+from qibo.models import BAE, QAE
 from qibo.quantum_info import estimate_binary_amplitude, estimate_phase
 
 
@@ -49,9 +49,7 @@ def test_BAE(backend, method, amplitude, expected):
     backend.set_seed(17)
     algorithm = _flagged_problem(amplitude)
 
-    circuit, nshots = BAE(
-        algorithm, 2, 0.3, 0.5, 1e-3, method=method
-    )
+    circuit, nshots = BAE(algorithm, 2, 0.3, 0.5, 1e-3, method=method)
     result = backend.execute_circuit(circuit, nshots=nshots)
 
     assert nshots % 2 == 1
@@ -65,9 +63,7 @@ def test_BAE_certain(backend, expected):
     if expected == 0:
         algorithm.add(gates.X(0))
 
-    circuit, nshots = BAE(
-        algorithm, 1, 0.0, 1.0, 1e-3, method="sampling"
-    )
+    circuit, nshots = BAE(algorithm, 1, 0.0, 1.0, 1e-3, method="sampling")
     result = backend.execute_circuit(circuit, nshots=nshots)
 
     assert nshots == 1
