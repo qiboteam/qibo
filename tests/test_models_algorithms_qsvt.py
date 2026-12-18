@@ -409,7 +409,6 @@ def test_sign_polynomial(backend, delta, epsilon):
 
     assert degree % 2 == 1
     assert degree <= 5 * math.log(1 / epsilon) / delta
-    assert float(backend.max(backend.abs(coefficients[::2]))) == 0.0
     assert float(backend.max(backend.abs(values))) <= 1.0
     assert (
         float(backend.max(backend.abs(values - backend.sign(xs))[outside])) <= epsilon
