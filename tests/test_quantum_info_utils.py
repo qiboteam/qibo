@@ -15,6 +15,7 @@ from qibo.quantum_info.random_ensembles import random_clifford
 from qibo.quantum_info.utils import (
     bitstring_to_phase,
     decompose_permutation,
+    estimate_binary_amplitude,
     estimate_phase,
     haar_integral,
     hadamard_transform,
@@ -83,6 +84,78 @@ def test_bitstring_to_phase_non_iterable_error(bitstring):
 def test_bitstring_to_phase_value_error(bitstring):
     with pytest.raises(ValueError):
         bitstring_to_phase(bitstring)
+
+
+@pytest.mark.parametrize("method", ["qae", "sampling"])
+def test_estimate_binary_amplitude_array(backend, method):
+    """Arrays of probabilities are read as the mapping from their indices in binary."""
+    probabilities = backend.cast([0.1, 0.2, 0.3, 0.1, 0.1, 0.1, 0.05, 0.05])
+    mapping = {format(index, "03b"): float(probabilities[index]) for index in range(8)}
+
+    assert estimate_binary_amplitude(
+        probabilities, 0.4, 0.6, method=method
+    ) == estimate_binary_amplitude(mapping, 0.4, 0.6, method=method)
+
+
+def test_estimate_binary_amplitude_errors(backend):
+    with pytest.raises(ValueError):
+        estimate_binary_amplitude({"0": 1}, 0.2, 0.4, method="mlqae")
+    for gamma0, gamma1 in ((0.4, 0.4), (-0.1, 0.4), (0.2, 1.1)):
+        with pytest.raises(ValueError):
+            estimate_binary_amplitude({"0": 1}, gamma0, gamma1)
+    with pytest.raises(TypeError):
+        estimate_binary_amplitude([0.5, 0.5], 0.2, 0.4)
+    for shape in ((3,), (1,), (2, 2)):
+        with pytest.raises(ValueError):
+            estimate_binary_amplitude(backend.zeros(shape), 0.2, 0.4)
+    with pytest.raises(ValueError):
+        estimate_binary_amplitude({}, 0.2, 0.4)
+    with pytest.raises(ValueError):
+        estimate_binary_amplitude({"0": 1, "01": 1}, 0.2, 0.4)
+    with pytest.raises(ValueError):
+        estimate_binary_amplitude({"0": 0, "1": 0}, 0.2, 0.4)
+
+
+@pytest.mark.parametrize(
+    "outcomes, expected",
+    [
+        # phases 1/8 and 3/8 give |sin(pi phase)| of 0.38 and 0.92, against 0.5
+        ({"001": 3, "011": 2}, 0),
+        ({"001": 2, "011": 3}, 1),
+        # a tie is not a majority
+        ({"001": 1, "011": 1}, 0),
+        # the phases phi and 1 - phi give the same amplitude
+        (Counter({"101": 4, "001": 1}), 1),
+    ],
+)
+def test_estimate_binary_amplitude_qae(outcomes, expected):
+    assert estimate_binary_amplitude(outcomes, 0.4, 0.6) == expected
+
+
+def test_estimate_binary_amplitude_result(backend):
+    """The result of an execution is read through its frequencies."""
+    backend.set_seed(7)
+    # amplitude cos(1 / 2) = 0.88 of |0>, against the thresholds 0.5 and 0.7
+    circuit = Circuit(1)
+    circuit.add(gates.RY(0, theta=1.0))
+    circuit.add(gates.M(0))
+    result = backend.execute_circuit(circuit, nshots=101)
+
+    assert estimate_binary_amplitude(result, 0.5, 0.7, method="sampling") == 1
+
+
+@pytest.mark.parametrize(
+    "outcomes, expected",
+    [
+        # threshold (0.3^2 + 0.5^2) / 2 = 0.17 on the frequency of "00"
+        ({"00": 1, "01": 4, "11": 5}, 0),
+        ({"00": 2, "01": 3, "11": 5}, 1),
+        ({"01": 7, "10": 3}, 0),
+    ],
+)
+def test_estimate_binary_amplitude_sampling(outcomes, expected):
+    output = estimate_binary_amplitude(outcomes, 0.3, 0.5, method="sampling")
+    assert output == expected
 
 
 @pytest.mark.parametrize(

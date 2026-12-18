@@ -4,9 +4,18 @@ import math
 
 import pytest
 
-from qibo import Circuit, gates
-from qibo.models import QAE
-from qibo.quantum_info import estimate_phase
+from qibo import Circuit, gates, models
+from qibo.models import QAE, BAE
+from qibo.quantum_info import estimate_binary_amplitude, estimate_phase
+
+
+def _flagged_problem(amplitude):
+    # three qubits, with the amplitude of |00> in the first two qubits
+    algorithm = Circuit(3)
+    algorithm.add(gates.RY(0, theta=2 * math.acos(amplitude)))
+    algorithm.add(gates.H(2))
+    algorithm.add(gates.CNOT(0, 1))
+    return algorithm
 
 
 def _one_qubit_problem(theta):
@@ -31,6 +40,94 @@ def _estimate(backend, circuit, nqubits_counting):
     qubits = list(range(nqubits_counting))
     probabilities = backend.execute_circuit(circuit).probabilities(qubits)
     return math.sin(math.pi * estimate_phase(probabilities)) ** 2
+
+
+@pytest.mark.parametrize("method", ["qae", "sampling"])
+@pytest.mark.parametrize("amplitude,expected", [(0.2, 0), (0.6, 1)])
+def test_BAE(backend, method, amplitude, expected):
+    """The decision is zero below the lower threshold and one above the upper threshold."""
+    backend.set_seed(17)
+    algorithm = _flagged_problem(amplitude)
+
+    circuit, nshots = BAE(
+        algorithm, 2, 0.3, 0.5, 1e-3, method=method
+    )
+    result = backend.execute_circuit(circuit, nshots=nshots)
+
+    assert nshots % 2 == 1
+    assert estimate_binary_amplitude(result, 0.3, 0.5, method=method) == expected
+
+
+@pytest.mark.parametrize("expected", [0, 1])
+def test_BAE_certain(backend, expected):
+    """A single sample is enough to tell an amplitude of zero from an amplitude of one."""
+    algorithm = Circuit(1)
+    if expected == 0:
+        algorithm.add(gates.X(0))
+
+    circuit, nshots = BAE(
+        algorithm, 1, 0.0, 1.0, 1e-3, method="sampling"
+    )
+    result = backend.execute_circuit(circuit, nshots=nshots)
+
+    assert nshots == 1
+    assert estimate_binary_amplitude(result, 0.0, 1.0, method="sampling") == expected
+
+
+@pytest.mark.parametrize("density_matrix", [False, True])
+@pytest.mark.parametrize("measure", [False, True])
+@pytest.mark.parametrize("method", ["qae", "sampling"])
+def test_BAE_circuit(backend, method, measure, density_matrix):
+    """The circuit is the QAE with the zero-register oracle, or the algorithm itself."""
+    algorithm = _flagged_problem(0.6)
+
+    circuit, _ = BAE(
+        algorithm,
+        2,
+        0.3,
+        0.5,
+        1e-3,
+        method=method,
+        measure=measure,
+        density_matrix=density_matrix,
+    )
+
+    # t = ceil(log2(4 pi / 0.2)) = 6 counting qubits for the amplitude estimation
+    nqubits_counting = 6 if method == "qae" else 0
+    measured = nqubits_counting if method == "qae" else 2
+    assert circuit.nqubits == nqubits_counting + algorithm.nqubits
+    assert circuit.density_matrix is density_matrix
+    assert len(circuit.measurements) == int(measure)
+    if measure:
+        assert circuit.measurements[0].qubits == tuple(range(measured))
+
+
+def test_BAE_errors():
+    algorithm = Circuit(1)
+    algorithm.add(gates.H(0))
+    measured = Circuit(1)
+    measured.add(gates.M(0))
+
+    with pytest.raises(TypeError):
+        BAE(algorithm.queue, 1, 0.2, 0.4, 0.1)
+    with pytest.raises(ValueError):
+        BAE(measured, 1, 0.2, 0.4, 0.1)
+    with pytest.raises(ValueError):
+        BAE(algorithm, 1, 0.2, 0.4, 0.1, method="mlqae")
+    for nauxiliary in (0, 2):
+        with pytest.raises(ValueError):
+            BAE(algorithm, nauxiliary, 0.2, 0.4, 0.1)
+    for gamma0, gamma1 in ((0.4, 0.4), (-0.1, 0.4), (0.2, 1.1)):
+        with pytest.raises(ValueError):
+            BAE(algorithm, 1, gamma0, gamma1, 0.1)
+    for delta in (0.0, 1.0):
+        with pytest.raises(ValueError):
+            BAE(algorithm, 1, 0.2, 0.4, delta)
+
+
+def test_BAE_exports():
+    """The function is available from ``qibo.models``."""
+    assert models.BAE is BAE
 
 
 @pytest.mark.parametrize("density_matrix", [False, True])
