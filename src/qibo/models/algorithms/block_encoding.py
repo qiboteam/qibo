@@ -180,3 +180,92 @@ def block_encoding_circuit(
     circuit.add(gates.Unitary(dilation, *range(nqubits + 1)))
 
     return circuit, float(alpha), 1
+
+
+def shifted_block_encoding(
+    block_encoding: Circuit,
+    alpha: float,
+    nauxiliary: int,
+    shift: float,
+    backend: Backend = None,
+) -> tuple[Circuit, float, int]:
+    """Creates a block encoding of a matrix shifted by a multiple of the identity.
+
+    Let :math:`U` be the unitary of ``block_encoding``, which acts on :math:`a` auxiliary
+    qubits followed by :math:`n` system qubits, and block-encodes :math:`A / \\alpha`. The
+    circuit block-encodes
+
+    .. math::
+        \\frac{A - \\mu \\, \\mathbb{1}}{\\alpha + |\\mu|} \\, ,
+
+    where :math:`\\mu` is ``shift`` and :math:`\\mathbb{1}` is the identity. It is the
+    :func:`qibo.models.lcu_circuit` of :math:`U` and of the identity, with coefficients
+    :math:`\\alpha` and :math:`-\\mu`, *i.e.* Lemma 29 of Ref. [1], and it queries :math:`U`
+    once, controlled by one extra auxiliary qubit. It is used, *e.g.*, to filter the
+    eigenstates of :math:`A` below :math:`\\mu` with :func:`qibo.models.sign_polynomial`, as
+    in Ref. [2].
+
+    Example:
+        Shift the Pauli-:math:`Z` matrix by :math:`\\mu = 1/2`. The amplitude of
+        :math:`\\ket{0}` with the auxiliary qubits in :math:`\\ket{0}` is
+        :math:`(1 - 1/2) / (1 + 1/2) = 1/3`.
+
+        .. testcode::
+
+            from qibo import get_backend
+            from qibo.models import block_encoding_circuit, shifted_block_encoding
+
+            backend = get_backend()
+
+            circuit, alpha, nauxiliary = block_encoding_circuit(backend.matrices.Z)
+            circuit, alpha, nauxiliary = shifted_block_encoding(circuit, alpha, nauxiliary, 0.5)
+
+            state = circuit().state()
+            print(backend.allclose(state[0], 1 / 3), alpha, nauxiliary)
+
+        .. testoutput::
+
+            True 1.5 2
+
+    Args:
+        block_encoding (:class:`qibo.models.circuit.Circuit`): circuit that implements
+            :math:`U`, with its auxiliary qubits at the first qubits.
+        alpha (float): normalization :math:`\\alpha > 0` of ``block_encoding``.
+        nauxiliary (int): number :math:`a` of auxiliary qubits of ``block_encoding``,
+            between :math:`0` and its number of qubits minus one.
+        shift (float): shift :math:`\\mu`.
+        backend (:class:`qibo.backends.abstract.Backend`, optional): backend to be
+            used in the calculation. If ``None``, it uses the current backend.
+            Defaults to ``None``.
+
+    Returns:
+        tuple: circuit on :math:`a + n + 1` qubits, with the auxiliary qubits at the first
+        qubits, the normalization :math:`\\alpha + |\\mu|`, and the number :math:`a + 1` of
+        auxiliary qubits. The circuit and the number of auxiliary qubits are the arguments
+        of :func:`qibo.models.qsvt_circuit`.
+
+    References:
+        1. A. Gilyén, Y. Su, G. H. Low, and N. Wiebe, *Quantum singular value
+        transformation and beyond: exponential improvements for quantum matrix
+        arithmetics*, `Proceedings of the 51st Annual ACM SIGACT Symposium on Theory
+        of Computing (STOC '19), 193-204 (2019)
+        <https://doi.org/10.1145/3313276.3316366>`_.
+        2. L. Lin and Y. Tong, *Near-optimal ground state preparation*, `Quantum 4, 372
+        (2020) <https://doi.org/10.22331/q-2020-12-14-372>`_.
+    """
+    if alpha <= 0.0:
+        raise_error(ValueError, f"``alpha`` must be positive, but is {alpha}.")
+
+    if not 0 <= nauxiliary < block_encoding.nqubits:
+        raise_error(
+            ValueError,
+            f"``nauxiliary`` must be between 0 and {block_encoding.nqubits - 1}, "
+            + f"but is {nauxiliary}.",
+        )
+
+    identity = Circuit(block_encoding.nqubits)
+    circuit, normalization, nextra = lcu_circuit(
+        [block_encoding, identity], [alpha, -shift], backend=backend
+    )
+
+    return circuit, normalization, nauxiliary + nextra
