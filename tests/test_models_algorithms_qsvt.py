@@ -10,7 +10,14 @@ from qibo import Circuit, gates, hamiltonians, models
 from qibo.backends import Backend
 from qibo.hamiltonians import Hamiltonian
 from qibo.models.algorithms import qsvt as qsvt_module
-from qibo.models.algorithms.qsvt import qsvt_circuit, qsvt_function, qsvt_phases
+from qibo.models.algorithms.block_encoding import block_encoding_circuit
+from qibo.models.algorithms.qsvt import (
+    qsvt_circuit,
+    qsvt_function,
+    qsvt_phases,
+    sign_polynomial,
+    spectral_projector,
+)
 from qibo.quantum_info.random_ensembles import random_hermitian, random_unitary
 
 
@@ -79,6 +86,8 @@ def test_qsvt_exports():
     assert models.qsvt_circuit is qsvt_circuit
     assert models.qsvt_function is qsvt_function
     assert models.qsvt_phases is qsvt_phases
+    assert models.sign_polynomial is sign_polynomial
+    assert models.spectral_projector is spectral_projector
 
 
 @pytest.mark.parametrize(
@@ -386,6 +395,76 @@ def test_qsvt_phases_normalization(backend):
         atol=1e-6,
         rtol=0.0,
     )
+
+
+@pytest.mark.parametrize("delta,epsilon", [(0.5, 0.1), (0.1, 1e-3), (0.02, 1e-6)])
+def test_sign_polynomial(backend, delta, epsilon):
+    """The polynomial is odd, bounded by one, and close to the sign outside the window."""
+    coefficients = sign_polynomial(delta, epsilon, backend=backend)
+    degree = len(coefficients) - 1
+
+    xs = backend.cast(-1.0 + 2.0 * backend.arange(4001) / 4000, dtype="float64")
+    values = _chebyshev(coefficients, xs, backend)
+    outside = backend.abs(xs) >= delta
+
+    assert degree % 2 == 1
+    assert degree <= 5 * math.log(1 / epsilon) / delta
+    assert float(backend.max(backend.abs(coefficients[::2]))) == 0.0
+    assert float(backend.max(backend.abs(values))) <= 1.0
+    assert (
+        float(backend.max(backend.abs(values - backend.sign(xs))[outside])) <= epsilon
+    )
+
+
+def test_sign_polynomial_errors(backend):
+    for delta in (0.0, 1.0):
+        with pytest.raises(ValueError):
+            sign_polynomial(delta, 0.1, backend=backend)
+    for epsilon in (0.0, 1.0):
+        with pytest.raises(ValueError):
+            sign_polynomial(0.1, epsilon, backend=backend)
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+@pytest.mark.parametrize("reflector", [False, True])
+def test_spectral_projector(backend, reflector, index):
+    """The blocks are close to the reflector and to the projectors onto the eigenstates
+    below and above the energy, as in Lemma 5 of Lin and Tong."""
+    epsilon = 1e-3
+    matrix = random_hermitian(4, seed=5, backend=backend)
+    eigenvalues, eigenvectors = backend.eigh(matrix)
+    shift = float(eigenvalues[index] + eigenvalues[index + 1]) / 2
+
+    block, alpha, nauxiliary = block_encoding_circuit(matrix, backend=backend)
+    distance = float(backend.min(backend.abs(eigenvalues - shift)))
+    circuit, nfilter = spectral_projector(
+        block,
+        alpha,
+        nauxiliary,
+        shift,
+        delta=distance / (alpha + abs(shift)),
+        epsilon=epsilon,
+        reflector=reflector,
+        backend=backend,
+    )
+
+    below = eigenvectors[:, : index + 1]
+    above = eigenvectors[:, index + 1 :]
+    lower = backend.matmul(below, backend.dagger(below))
+    upper = backend.matmul(above, backend.dagger(above))
+    unitary = circuit.unitary(backend)
+
+    assert nfilter == nauxiliary + (2 if reflector else 3)
+    assert circuit.nqubits == nfilter + 2
+    if reflector:
+        error = backend.matrix_norm(unitary[:4, :4] - (lower - upper), order=2)
+        assert float(error) <= epsilon
+    else:
+        # the first auxiliary qubit in |1> gives the projector onto the other eigenstates
+        half = 2 ** (circuit.nqubits - 1)
+        for rows, target in ((slice(0, 4), lower), (slice(half, half + 4), upper)):
+            error = backend.matrix_norm(unitary[rows, :4] - target, order=2)
+            assert float(error) <= epsilon / 2
 
 
 def _apply(function, matrix, backend):
