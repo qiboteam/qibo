@@ -27,7 +27,7 @@ from qibo.models.algorithms.qaa import (
     QSearch,
     amplification_operator,
 )
-from qibo.models.algorithms.qae import QAE
+from qibo.models.algorithms.qae import BAE, QAE
 from qibo.models.algorithms.qdrift import qdrift
 from qibo.models.algorithms.qft import QFT, OptimisticQFT
 from qibo.models.algorithms.qmc import QMC
@@ -45,6 +45,7 @@ from qibo.models.algorithms.simon import Simon, simon_secret_string
 from qibo.models.algorithms.trotter import RandomizedTrotter, Trotter
 
 __all__ = [
+    "BAE",
     "DH",
     "DKRS",
     "FPQAA",

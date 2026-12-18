@@ -1,5 +1,6 @@
 from qibo.models import hep
 from qibo.models.algorithms import (
+    BAE,
     DH,
     DKRS,
     FPQAA,
@@ -79,6 +80,7 @@ from qibo.models.variational import AAVQE, FALQON, QAOA, VQE
 
 __all__ = [
     "AAVQE",
+    "BAE",
     "CDR",
     "DH",
     "DKRS",
