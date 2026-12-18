@@ -957,6 +957,27 @@ class Backend:
         """
         return self.engine.empty(shape, **kwargs)
 
+    def erf(
+        self, array: ArrayLike, **kwargs
+    ) -> float | complex | ArrayLike:  # pragma: no cover
+        """Calculate the element-wise error function of ``array``.
+
+        The error function is defined as
+
+        .. math::
+            \\operatorname{erf}(z) = \\frac{2}{\\sqrt{\\pi}} \\int_{0}^{z} e^{-t^{2}} \\, dt \\, .
+
+        Args:
+            array (ArrayLike): input array.
+            kwargs (optional): additional options for this function.
+                For more details, see the corresponding engine's documentation.
+
+        Returns:
+            float or complex or ArrayLike: Array with the element-wise error function
+            of the elements in ``array``.
+        """
+        raise_error(NotImplementedError)
+
     def exp(self, array: ArrayLike, **kwargs) -> float | complex | ArrayLike:
         """Calculate the element-wise exponential of ``array``.
 
