@@ -15,6 +15,7 @@ from scipy.sparse import coo_matrix, csr_matrix, issparse
 from scipy.sparse import eye as eye_sparse
 from scipy.sparse.linalg import eigsh
 from scipy.sparse.linalg import expm as expm_sparse
+from scipy.special import erf
 
 from qibo.backends.abstract import Backend
 from qibo.backends.npmatrices import NumpyMatrices
@@ -181,6 +182,25 @@ class NumpyBackend(Backend):
             array of column-stacked eigenvectors.
         """
         return eigsh(array, **kwargs)
+
+    def erf(self, array: ArrayLike, **kwargs) -> float | complex | ArrayLike:
+        """Calculate the element-wise error function of ``array``.
+
+        The error function is defined as
+
+        .. math::
+            \\operatorname{erf}(z) = \\frac{2}{\\sqrt{\\pi}} \\int_{0}^{z} e^{-t^{2}} \\, dt \\, .
+
+        Args:
+            array (ArrayLike): input array.
+            kwargs (optional): additional options for this function.
+                For more details, see the documentation of :func:`scipy.special.erf`.
+
+        Returns:
+            float or complex or ArrayLike: Array with the element-wise error function
+            of the elements in ``array``.
+        """
+        return erf(array, **kwargs)
 
     def expm(self, array: ArrayLike) -> ArrayLike:
         """Compute the matrix exponential of an ``array``.

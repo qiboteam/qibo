@@ -257,6 +257,22 @@ def test_create_dtype(backend):
     assert backend.reshape(packed.view(backend.create_dtype("V1")), (-1,)).shape == (4,)
 
 
+def test_erf(backend):
+    """``backend.erf`` matches :func:`math.erf`, is odd, and handles complex inputs."""
+    if backend.name == "qibojit":
+        pytest.skip("``erf`` is not implemented in ``qibojit`` yet.")
+
+    points = [-3.0, -0.5, 0.0, 0.25, 1.0, 4.0]
+    array = backend.cast(points, dtype=backend.float64)
+
+    target = backend.cast([math.erf(point) for point in points], dtype=backend.float64)
+    backend.assert_allclose(backend.erf(array), target)
+    backend.assert_allclose(backend.erf(-array), -backend.erf(array))
+
+    # erf(i) = i erfi(1), with erfi the imaginary error function
+    backend.assert_allclose(backend.erf(1j), 1.6504257587975428j)
+
+
 @pytest.mark.parametrize("size", [4, 7])
 def test_fft_ifft(backend, size):
     backend.set_seed(42)
