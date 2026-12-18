@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from functools import cache, reduce
 from itertools import permutations
-from math import factorial
+from math import factorial, pi, sin
 from numbers import Integral
 from re import finditer
 from typing import TYPE_CHECKING
@@ -108,6 +108,134 @@ def bitstring_to_phase(bitstring: str | list | tuple | ArrayLike) -> float:
         )
 
     return int("".join(bits), 2) / 2 ** len(bits)
+
+
+def estimate_binary_amplitude(
+    outcomes: "Mapping[str, float] | ArrayLike | MeasurementOutcomes | MeasurementResult",
+    gamma0: float,
+    gamma1: float,
+    method: str = "qae",
+) -> int:
+    """Decides whether a success amplitude is below or above two thresholds.
+
+    It post-processes the outcomes of the circuit of
+    :func:`qibo.models.BAE`, which estimates the amplitude :math:`A` of
+    success of a circuit, given that either :math:`A < \\gamma_{0}` or :math:`A > \\gamma_{1}`,
+    as in Lemma 7 of Ref. [1]. Each outcome counts with its frequency or probability.
+
+    - ``method="qae"``: the outcomes are those of the counting qubits of
+      :func:`qibo.models.QAE`. An outcome with phase :math:`\\varphi`, as given by
+      :func:`qibo.quantum_info.bitstring_to_phase`, votes for :math:`A > \\gamma_{1}` if
+      :math:`|\\sin(\\pi \\varphi)| > (\\gamma_{0} + \\gamma_{1}) / 2`, and the output is
+      :math:`1` if more than half of the outcomes vote for it.
+    - ``method="sampling"``: the outcomes are those of the register that flags success, which
+      is all its qubits in :math:`\\ket{0}`. The output is :math:`1` if the fraction of
+      successes is larger than :math:`(\\gamma_{0}^{2} + \\gamma_{1}^{2}) / 2`.
+
+    The outcomes can be the result of the execution of the circuit with a finite number of
+    shots, a mapping from bitstrings to their frequencies or probabilities, *e.g.* the output of
+    :meth:`qibo.result.MeasurementOutcomes.frequencies` with ``binary=True``, or a
+    one-dimensional array with the probabilities, or frequencies, of the :math:`2^{t}`
+    outcomes, in which the index of each element is the integer represented by the bitstring.
+
+    Args:
+        outcomes (:class:`qibo.result.MeasurementOutcomes` or
+            :class:`qibo.measurements.MeasurementResult` or dict or ndarray): measurement
+            outcomes. If it is a mapping, the bitstrings must all have the same length.
+        gamma0 (float): lower threshold :math:`\\gamma_{0}` of the amplitude, at least zero.
+        gamma1 (float): upper threshold :math:`\\gamma_{1}`, larger than :math:`\\gamma_{0}`
+            and at most one.
+        method (str, optional): ``"qae"`` or ``"sampling"``, as the circuit of
+            :func:`qibo.models.BAE`. Defaults to ``"qae"``.
+
+    Returns:
+        int: :math:`0` if :math:`A < \\gamma_{0}`, and :math:`1` if :math:`A > \\gamma_{1}`.
+
+    Example:
+        A rotation :math:`R_{Y}(\\theta)` gives the amplitude :math:`\\cos(\\theta / 2)` to
+        :math:`\\ket{0}`, which is above :math:`0.7` for :math:`\\theta = 1`.
+
+        .. testcode::
+
+            from qibo import Circuit, gates
+            from qibo.models import BAE
+            from qibo.quantum_info import estimate_binary_amplitude
+
+            algorithm = Circuit(1)
+            algorithm.add(gates.RY(0, theta=1.0))
+
+            circuit, nshots = BAE(algorithm, 1, 0.5, 0.7, 1e-6)
+            result = circuit(nshots=nshots)
+            print(estimate_binary_amplitude(result, 0.5, 0.7))
+
+        .. testoutput::
+
+            1
+
+    References:
+        1. L. Lin and Y. Tong, *Near-optimal ground state preparation*, `Quantum 4, 372
+        (2020) <https://doi.org/10.22331/q-2020-12-14-372>`_.
+    """
+    if method not in ("qae", "sampling"):
+        raise_error(
+            ValueError, f"Unknown ``method`` {method}. Use 'qae' or 'sampling'."
+        )
+
+    if not 0.0 <= gamma0 < gamma1 <= 1.0:
+        raise_error(
+            ValueError,
+            "``gamma0`` and ``gamma1`` must satisfy 0 <= gamma0 < gamma1 <= 1, "
+            + f"but are {gamma0} and {gamma1}.",
+        )
+
+    if hasattr(outcomes, "frequencies"):
+        outcomes = outcomes.frequencies(binary=True)
+
+    if not isinstance(outcomes, Mapping):
+        shape = getattr(outcomes, "shape", None)
+        if shape is None:
+            raise_error(
+                TypeError,
+                "outcomes must be a result, a mapping or an array, "
+                + f"but it is type {type(outcomes)}.",
+            )
+        if len(shape) != 1 or shape[0] < 2 or shape[0] & (shape[0] - 1):
+            raise_error(
+                ValueError,
+                "outcomes must be a one-dimensional array with 2^t elements, with t > 0, "
+                + f"but it has shape {tuple(shape)}.",
+            )
+        nbits = shape[0].bit_length() - 1
+        outcomes = {
+            format(index, f"0{nbits}b"): float(outcomes[index])
+            for index in range(shape[0])
+        }
+
+    if len(outcomes) == 0:
+        raise_error(ValueError, "outcomes cannot be empty.")
+
+    nbits = len(next(iter(outcomes)))
+    if any(len(key) != nbits for key in outcomes):
+        raise_error(
+            ValueError, "All the bitstrings in outcomes must have the same length."
+        )
+
+    total = sum(float(weight) for weight in outcomes.values())
+    if total <= 0.0:
+        raise_error(ValueError, "The frequencies in outcomes must have a positive sum.")
+
+    if method == "qae":
+        threshold = 0.5
+        successes = sum(
+            float(weight)
+            for key, weight in outcomes.items()
+            if abs(sin(pi * bitstring_to_phase(key))) > (gamma0 + gamma1) / 2
+        )
+    else:
+        threshold = (gamma0**2 + gamma1**2) / 2
+        successes = float(outcomes.get("0" * nbits, 0.0))
+
+    return int(successes / total > threshold)
 
 
 def estimate_phase(
