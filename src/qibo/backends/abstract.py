@@ -7,6 +7,7 @@ from importlib.util import find_spec, module_from_spec
 from string import ascii_letters
 from typing import TYPE_CHECKING
 
+import numpy as np
 from numpy.typing import ArrayLike, DTypeLike
 
 from qibo import __version__, config
@@ -18,6 +19,10 @@ from qibo.result import CircuitResult, MeasurementOutcomes, QuantumState
 if TYPE_CHECKING:
     from qibo.gates.channels import Channel
     from qibo.models.circuit import Circuit
+
+# Largest number of measured qubits whose outcome, read as a binary number,
+# fits a signed 64-bit integer.
+MAX_INT64_QUBITS = 63
 
 
 class Backend:
@@ -3082,15 +3087,37 @@ class Backend:
         )
 
     def samples_to_binary(self, samples: ArrayLike, nqubits: int) -> ArrayLike:
-        """Convert samples from decimal representation to binary."""
-        qrange = self.arange(nqubits - 1, -1, -1, dtype=self.int32)
+        """Convert samples from decimal representation to binary.
+
+        Samples of up to 63 qubits are 64-bit integers. Wider samples, which the
+        Clifford backend can produce, are Python integers (see
+        :meth:`samples_to_decimal`).
+        """
+        if nqubits > MAX_INT64_QUBITS:
+            bits = [
+                [(int(sample) >> shift) & 1 for shift in range(nqubits - 1, -1, -1)]
+                for sample in samples.tolist()
+            ]
+            return self.cast(bits, dtype=self.int64)
+        qrange = self.arange(nqubits - 1, -1, -1, dtype=self.int64)
+        samples = self.cast(samples, dtype=self.int64)
         return self.right_shift(samples[:, None], qrange) % 2
 
     def samples_to_decimal(self, samples: ArrayLike, nqubits: int) -> ArrayLike:
-        """Convert samples from binary representation to decimal."""
-        qrange = self.arange(nqubits - 1, -1, -1, dtype=self.int32)
+        """Convert samples from binary representation to decimal.
+
+        Up to 63 qubits the decimals are 64-bit integers. Wider samples, which the
+        Clifford backend can produce, do not fit any fixed-size integer: they are
+        returned as a numpy array of Python integers, exact at any size.
+        """
+        if nqubits > MAX_INT64_QUBITS:
+            weights = np.array(
+                [1 << shift for shift in range(nqubits - 1, -1, -1)], dtype=object
+            )
+            return np.array(samples.tolist(), dtype=object) @ weights
+        qrange = self.arange(nqubits - 1, -1, -1, dtype=self.int64)
         qrange = (2**qrange)[:, None]
-        samples = self.cast(samples, dtype=self.int32)
+        samples = self.cast(samples, dtype=self.int64)
         return (samples @ qrange)[:, 0]
 
     def update_frequencies(

@@ -388,3 +388,16 @@ def test_determined_outcome_zero(backend):
     state = np.zeros((2 * nqubits + 1, nqubits), dtype=np.uint)
     _, outcome = _determined_outcome(state, 0, nqubits)
     assert outcome == 0
+
+
+@pytest.mark.parametrize("nqubits", [40, 100])
+def test_frequencies_of_many_measured_qubits(backend, nqubits):
+    """Frequencies stay exact past the 31 qubits a 32-bit integer can hold."""
+    clifford_bkd = construct_clifford_backend(backend)
+    circuit = Circuit(nqubits)
+    circuit.add(gates.H(0))
+    circuit.add(gates.CNOT(qubit, qubit + 1) for qubit in range(nqubits - 1))
+    circuit.add(gates.M(*range(nqubits)))
+    result = clifford_bkd.execute_circuit(circuit, nshots=100)
+    assert set(result.frequencies()) <= {"0" * nqubits, "1" * nqubits}
+    assert set(result.frequencies(binary=False)) <= {0, 2**nqubits - 1}

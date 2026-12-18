@@ -553,3 +553,17 @@ def test_oom_error(backend):
         pytest.raises(RuntimeError, match="State does not fit"),
     ):
         backend.execute_circuit(circuit)
+
+
+@pytest.mark.parametrize("nqubits", [3, 31, 32, 40, 63, 64, 100])
+def test_samples_to_decimal_and_back(backend, nqubits):
+    """Samples of any width convert exactly between binary and decimal."""
+    rng = np.random.default_rng(nqubits)
+    binary = rng.integers(0, 2, size=(10, nqubits))
+    binary[0] = 1  # the largest outcome, 2**nqubits - 1
+    decimal = backend.samples_to_decimal(
+        backend.cast(binary, dtype=backend.int64), nqubits
+    )
+    expected = [int("".join(map(str, row)), 2) for row in binary]
+    assert [int(value) for value in decimal.tolist()] == expected
+    backend.assert_allclose(backend.samples_to_binary(decimal, nqubits), binary)
