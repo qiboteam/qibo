@@ -27,7 +27,7 @@ from qibo.models.algorithms.qaa import (
     QSearch,
     amplification_operator,
 )
-from qibo.models.algorithms.qae import QAE
+from qibo.models.algorithms.qae import QAE, BAE
 from qibo.models.algorithms.qdrift import qdrift
 from qibo.models.algorithms.qft import QFT, OptimisticQFT
 from qibo.models.algorithms.qmc import QMC
@@ -80,6 +80,7 @@ __all__ = [
     "Simon",
     "Trotter",
     "amplification_operator",
+    "BAE",
     "block_encoding_circuit",
     "hadamard_test",
     "hybrid_input_output",
