@@ -298,6 +298,8 @@ Block Encoding
 
 .. autofunction:: qibo.models.block_encoding_circuit
 
+.. autofunction:: qibo.models.shifted_block_encoding
+
 
 Linear Combination of Unitaries
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -325,6 +327,10 @@ Quantum Singular Value Transformation
 .. autofunction:: qibo.models.qsvt_circuit
 
 .. autofunction:: qibo.models.qsvt_function
+
+.. autofunction:: qibo.models.sign_polynomial
+
+.. autofunction:: qibo.models.spectral_projector
 
 
 Hamiltonian diagonalization
