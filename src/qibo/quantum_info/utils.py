@@ -135,8 +135,9 @@ def estimate_binary_amplitude(
     The outcomes can be the result of the execution of the circuit with a finite number of
     shots, a mapping from bitstrings to their frequencies or probabilities, *e.g.* the output of
     :meth:`qibo.result.MeasurementOutcomes.frequencies` with ``binary=True``, or a
-    one-dimensional array with the probabilities, or frequencies, of the :math:`2^{t}`
-    outcomes, in which the index of each element is the integer represented by the bitstring.
+    one-dimensional array with the probabilities, or frequencies, of the :math:`2^{n}`
+    outcomes of the :math:`n` measured qubits, in which the index of each element is the
+    integer represented by the bitstring.
 
     Args:
         outcomes (:class:`qibo.result.MeasurementOutcomes` or
@@ -202,8 +203,8 @@ def estimate_binary_amplitude(
         if len(shape) != 1 or shape[0] < 2 or shape[0] & (shape[0] - 1):
             raise_error(
                 ValueError,
-                "outcomes must be a one-dimensional array with 2^t elements, with t > 0, "
-                + f"but it has shape {tuple(shape)}.",
+                "outcomes must be a one-dimensional array whose length is a power of two, "
+                + f"at least 2, but it has shape {tuple(shape)}.",
             )
         nbits = shape[0].bit_length() - 1
         outcomes = {
