@@ -730,6 +730,21 @@ def test_relative_tsallis_entropy(backend, alpha, base, state_flag, target_flag)
     backend.assert_allclose(value, target_value, atol=1e-10)
 
 
+def test_relative_tsallis_entropy_default_backend():
+    state = random_density_matrix(4, seed=10)
+    target = random_density_matrix(4, seed=11)
+
+    value = relative_tsallis_entropy(state, target, alpha=1.5)
+
+    eigvals, eigvecs = np.linalg.eigh(state)
+    state_power = (eigvecs * eigvals**1.5) @ eigvecs.conj().T
+    eigvals, eigvecs = np.linalg.eigh(target)
+    target_power = (eigvecs * eigvals**-0.5) @ eigvecs.conj().T
+    target_value = (1 - np.trace(state_power @ target_power)) / (1 - 1.5)
+
+    np.testing.assert_allclose(value, target_value, atol=1e-10)
+
+
 @pytest.mark.parametrize("base", [2, 10, np.e, 5])
 @pytest.mark.parametrize("bipartition", [[0], [1]])
 def test_entanglement_entropy(backend, bipartition, base):

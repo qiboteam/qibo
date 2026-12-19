@@ -998,6 +998,8 @@ def relative_tsallis_entropy(
     if alpha == 1.0:
         return relative_von_neumann_entropy(state, target, base=base, backend=backend)
 
+    backend = _check_backend(backend)
+
     if not isinstance(alpha, (float, int)):
         raise_error(
             TypeError,
