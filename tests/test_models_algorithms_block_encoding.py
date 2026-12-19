@@ -3,13 +3,14 @@
 import pytest
 from numpy.typing import ArrayLike
 
-from qibo import models
+from qibo import hamiltonians, models
 from qibo.backends import Backend
 from qibo.models.algorithms.block_encoding import (
     block_encoding_circuit,
     shifted_block_encoding,
 )
 from qibo.models.algorithms.qsvt import qsvt_circuit, qsvt_phases
+from qibo.symbols import Symbol, X, Y, Z
 
 
 @pytest.mark.parametrize("norm", [0.4, 2.5])
@@ -78,6 +79,26 @@ def test_block_encoding_circuit_exports():
     """The functions are available from ``qibo.models``."""
     assert models.block_encoding_circuit is block_encoding_circuit
     assert models.shifted_block_encoding is shifted_block_encoding
+
+
+@pytest.mark.parametrize("dense", [False, True])
+@pytest.mark.parametrize("method", ["dense", "lcu"])
+def test_block_encoding_circuit_hamiltonian(backend, method, dense):
+    """Hamiltonians are encoded through their matrix, or their Pauli strings for the LCU."""
+    hamiltonian = hamiltonians.TFIM(3, h=0.7, dense=dense, backend=backend)
+    circuit, alpha, nauxiliary = block_encoding_circuit(
+        hamiltonian, method=method, backend=backend
+    )
+
+    block = circuit.unitary(backend)[:8, :8]
+
+    assert circuit.nqubits == nauxiliary + 3
+
+    if method == "lcu":
+        # sum of the moduli of the coefficients of the ZZ and X terms
+        assert alpha == pytest.approx(3 + 3 * 0.7, rel=1e-12)
+
+    backend.assert_allclose(block * alpha, hamiltonian.matrix, atol=1e-10)
 
 
 def test_block_encoding_circuit_pauli_strings(backend):
@@ -163,6 +184,28 @@ def test_shifted_block_encoding_errors(backend):
         shifted_block_encoding(
             block_encoding, alpha, block_encoding.nqubits, 0.5, backend=backend
         )
+
+
+@pytest.mark.parametrize("form", ["constant", "symbol"])
+def test_block_encoding_circuit_symbolic_terms(backend, form):
+    """Constant terms are the identity string, and non-Pauli symbols use the matrix."""
+    if form == "constant":
+        expression = 0.3 * Y(0) * Y(1) - 1.2 * Z(1) + 0.5
+    else:
+        projector = backend.cast([[1.0, 0.0], [0.0, 0.0]], dtype="complex128")
+        expression = 0.4 * Symbol(0, projector) * X(1) + Z(0)
+    hamiltonian = hamiltonians.SymbolicHamiltonian(expression, backend=backend)
+
+    circuit, alpha, _ = block_encoding_circuit(
+        hamiltonian, method="lcu", backend=backend
+    )
+
+    if form == "constant":
+        assert alpha == pytest.approx(2.0, rel=1e-12)
+
+    backend.assert_allclose(
+        circuit.unitary(backend)[:4, :4] * alpha, hamiltonian.matrix, atol=1e-10
+    )
 
 
 def _matrix(dim: int, seed: int, norm: float, backend: Backend) -> ArrayLike:
