@@ -479,6 +479,68 @@ def test_relative_von_neumann_entropy(backend, base):
     backend.assert_allclose(rel_entropy, 2 / float(np.log2(base)), atol=1e-5)
 
 
+@pytest.mark.parametrize("base", [2, np.e])
+def test_relative_von_neumann_entropy_general_states(backend, base):
+    from scipy.linalg import logm
+
+    log_scale = float(np.log2(base))
+
+    # identical mixed state has zero relative entropy
+    mixed = backend.maximally_mixed_state(1)
+    backend.assert_allclose(
+        relative_von_neumann_entropy(mixed, mixed, base=base, backend=backend),
+        0.0,
+        atol=1e-10,
+    )
+
+    # commuting diagonal states with reversed eigenvalue ordering
+    rho = backend.cast(np.diag([0.8, 0.2]))
+    sigma = backend.cast(np.diag([0.2, 0.8]))
+    backend.assert_allclose(
+        relative_von_neumann_entropy(rho, sigma, base=base, backend=backend),
+        1.2 / log_scale,
+        atol=1e-10,
+    )
+
+    # non-commuting pure state and mixed target
+    plus = backend.cast(np.array([1.0, 1.0]) / np.sqrt(2))
+    expected_plus = -0.5 * (np.log2(0.8) + np.log2(0.2)) / log_scale
+    backend.assert_allclose(
+        relative_von_neumann_entropy(plus, rho, base=base, backend=backend),
+        expected_plus,
+        atol=1e-10,
+    )
+
+    # non-commuting full-rank mixed states against scipy.linalg.logm
+    state = random_density_matrix(4, seed=1, backend=backend)
+    target = random_density_matrix(4, seed=2, backend=backend)
+    state_np = backend.to_numpy(state)
+    target_np = backend.to_numpy(target)
+    reference = np.real(
+        np.trace(state_np @ (logm(state_np) - logm(target_np)))
+    ) / np.log(base)
+    backend.assert_allclose(
+        relative_von_neumann_entropy(state, target, base=base, backend=backend),
+        reference,
+        atol=1e-8,
+    )
+
+    # identical pure states -> 0; support mismatch -> +inf
+    zero = backend.cast(np.array([1.0, 0.0]))
+    one = backend.cast(np.array([0.0, 1.0]))
+    backend.assert_allclose(
+        relative_von_neumann_entropy(zero, zero, base=base, backend=backend),
+        0.0,
+        atol=1e-10,
+    )
+    assert np.isposinf(
+        relative_von_neumann_entropy(zero, one, base=base, backend=backend)
+    )
+    assert np.isposinf(
+        relative_von_neumann_entropy(mixed, zero, base=base, backend=backend)
+    )
+
+
 @pytest.mark.parametrize("base", [2, 10, np.e, 5])
 def test_mutual_information(backend, base):
     with pytest.raises(ValueError):
