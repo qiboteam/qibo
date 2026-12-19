@@ -2323,19 +2323,19 @@ analysis = [{ name = "ruff", specifier = ">=0.16.5,<0.17.0" }]
 cuda11 = [
     { name = "cupy-cuda11x", specifier = ">=13.1.0,<14.0.0" },
     { name = "cuquantum-python-cu11", specifier = ">=24.1.0,<25.0.0" },
-    { name = "qibojit", git = "https://github.com/qiboteam/qibojit.git?branch=ERF" },
+    { name = "qibojit", git = "https://github.com/qiboteam/qibojit.git?branch=main" },
 ]
 cuda12 = [
     { name = "cupy-cuda12x", specifier = ">=14.2.0,<15.0.0" },
     { name = "cuquantum-python-cu12", specifier = ">=26.9.0,<27.0.0" },
-    { name = "qibojit", git = "https://github.com/qiboteam/qibojit.git?branch=ERF" },
+    { name = "qibojit", git = "https://github.com/qiboteam/qibojit.git?branch=main" },
 ]
 docs = [
     { name = "furo", specifier = ">=2022.12.7,<2023.0.0" },
     { name = "ipykernel", specifier = ">=6.29.4,<7.0.0" },
     { name = "nbsphinx", specifier = ">=0.8.12,<0.9.0" },
     { name = "qibo", extras = ["qulacs", "ui"] },
-    { name = "qibojit", git = "https://github.com/qiboteam/qibojit.git?branch=ERF" },
+    { name = "qibojit", git = "https://github.com/qiboteam/qibojit.git?branch=main" },
     { name = "recommonmark", specifier = ">=0.7.1,<0.8.0" },
     { name = "sphinx", specifier = ">=6.1.3,<7.0.0" },
     { name = "sphinx-copybutton", specifier = ">=0.5.2,<0.6.0" },
@@ -2344,13 +2344,13 @@ tests = [
     { name = "pytest", specifier = ">=7.2.1,<10.0.0" },
     { name = "pytest-cov", specifier = ">=4.0.0,<5.0.0" },
     { name = "qibo", extras = ["qinfo", "qulacs", "cudaq", "qir", "qiskit", "gridsynth", "cma", "ui"] },
-    { name = "qibojit", git = "https://github.com/qiboteam/qibojit.git?branch=ERF" },
+    { name = "qibojit", git = "https://github.com/qiboteam/qibojit.git?branch=main" },
 ]
 
 [[package]]
 name = "qibojit"
 version = "0.1.19"
-source = { git = "https://github.com/qiboteam/qibojit.git?branch=ERF#5ee9c01e86ae6036ee8fae0b92e5a9aa165c4809" }
+source = { git = "https://github.com/qiboteam/qibojit.git?branch=main#ab5c7b8eee77cabc1bcbc2ba7a306f6ce901a93d" }
 dependencies = [
     { name = "numba" },
     { name = "psutil" },
