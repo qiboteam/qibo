@@ -714,9 +714,6 @@ def test_relative_tsallis_entropy(backend, alpha, base, state_flag, target_flag)
             state, target, base=base, backend=backend
         )
     else:
-        if alpha < 1.0:
-            alpha = 2 - alpha
-
         if state_flag:
             state = backend.outer(state, backend.conj(state.T))
 
@@ -726,6 +723,21 @@ def test_relative_tsallis_entropy(backend, alpha, base, state_flag, target_flag)
         target_value = matrix_power(state, alpha, backend=backend)
         target_value = target_value @ matrix_power(target, 1 - alpha, backend=backend)
         target_value = (1 - backend.trace(target_value)) / (1 - alpha)
+
+    backend.assert_allclose(value, target_value, atol=1e-10)
+
+
+@pytest.mark.parametrize("alpha", [0, 0.5, 1.5])
+def test_relative_tsallis_entropy_commuting_states(backend, alpha):
+    # for commuting states the definition reduces to
+    # (1 - sum_i p_i^alpha q_i^(1 - alpha)) / (1 - alpha)
+    probs_p = np.array([0.75, 0.25])
+    probs_q = np.array([0.5, 0.5])
+    state = backend.cast(np.diag(probs_p), dtype=backend.complex128)
+    target = backend.cast(np.diag(probs_q), dtype=backend.complex128)
+
+    value = relative_tsallis_entropy(state, target, alpha, backend=backend)
+    target_value = (1 - np.sum(probs_p**alpha * probs_q ** (1 - alpha))) / (1 - alpha)
 
     backend.assert_allclose(value, target_value, atol=1e-10)
 

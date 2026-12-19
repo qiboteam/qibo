@@ -1011,9 +1011,6 @@ def relative_tsallis_entropy(
             ValueError, f"``alpha`` must be in the interval [0, 2], but it is {alpha}."
         )
 
-    if alpha < 1.0:
-        alpha = 2 - alpha
-
     factor = 1 - alpha
 
     if len(state.shape) == 1:
