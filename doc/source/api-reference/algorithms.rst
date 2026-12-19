@@ -339,6 +339,12 @@ Quantum Singular Value Transformation
 .. autofunction:: qibo.models.spectral_projector
 
 
+Ground energy search
+^^^^^^^^^^^^^^^^^^^^
+
+.. autofunction:: qibo.models.ground_energy_search
+
+
 Hamiltonian diagonalization
 ---------------------------
 
