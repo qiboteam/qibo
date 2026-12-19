@@ -259,9 +259,6 @@ def test_create_dtype(backend):
 
 def test_erf(backend):
     """``backend.erf`` matches :func:`math.erf`, is odd, and handles complex inputs."""
-    if backend.name == "qibojit":
-        pytest.skip("``erf`` is not implemented in ``qibojit`` yet.")
-
     points = [-3.0, -0.5, 0.0, 0.25, 1.0, 4.0]
     array = backend.cast(points, dtype=backend.float64)
 

@@ -5,7 +5,10 @@ from numpy.typing import ArrayLike
 
 from qibo import hamiltonians, models
 from qibo.backends import Backend
-from qibo.models.algorithms.block_encoding import block_encoding_circuit
+from qibo.models.algorithms.block_encoding import (
+    block_encoding_circuit,
+    shifted_block_encoding,
+)
 from qibo.models.algorithms.qsvt import qsvt_circuit, qsvt_phases
 from qibo.symbols import Symbol, X, Y, Z
 
@@ -73,8 +76,9 @@ def test_block_encoding_circuit_errors(backend):
 
 
 def test_block_encoding_circuit_exports():
-    """The function is available from ``qibo.models``."""
+    """The functions are available from ``qibo.models``."""
     assert models.block_encoding_circuit is block_encoding_circuit
+    assert models.shifted_block_encoding is shifted_block_encoding
 
 
 @pytest.mark.parametrize("dense", [False, True])
@@ -142,6 +146,44 @@ def test_block_encoding_circuit_qsvt(backend, method, degree):
         target = backend.matmul(backend.dagger(right) * values, right)
 
     backend.assert_allclose(circuit.unitary(backend)[:2, :2], target, atol=1e-8)
+
+
+@pytest.mark.parametrize("shift", [-0.7, 0.0, 1.3])
+@pytest.mark.parametrize("method", ["dense", "lcu"])
+def test_shifted_block_encoding(backend, method, shift):
+    """The block is the shifted matrix divided by the new normalization."""
+    matrix = _matrix(4, seed=7, norm=1.7, backend=backend)
+    block_encoding, alpha, nauxiliary = block_encoding_circuit(
+        matrix, method=method, backend=backend
+    )
+    circuit, normalization, nshifted = shifted_block_encoding(
+        block_encoding, alpha, nauxiliary, shift, backend=backend
+    )
+
+    unitary = circuit.unitary(backend)
+    identity = backend.identity(4, dtype="complex128")
+
+    assert nshifted == nauxiliary + 1
+    assert circuit.nqubits == block_encoding.nqubits + 1
+    assert normalization == pytest.approx(alpha + abs(shift), rel=1e-12)
+    backend.assert_allclose(
+        unitary[:4, :4], (matrix - shift * identity) / normalization, atol=1e-10
+    )
+
+
+def test_shifted_block_encoding_errors(backend):
+    block_encoding, alpha, nauxiliary = block_encoding_circuit(
+        _matrix(4, seed=1, norm=1.7, backend=backend), backend=backend
+    )
+
+    with pytest.raises(ValueError):
+        shifted_block_encoding(block_encoding, 0.0, nauxiliary, 0.5, backend=backend)
+    with pytest.raises(ValueError):
+        shifted_block_encoding(block_encoding, alpha, -1, 0.5, backend=backend)
+    with pytest.raises(ValueError):
+        shifted_block_encoding(
+            block_encoding, alpha, block_encoding.nqubits, 0.5, backend=backend
+        )
 
 
 @pytest.mark.parametrize("form", ["constant", "symbol"])

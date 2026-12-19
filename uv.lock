@@ -2350,7 +2350,7 @@ tests = [
 [[package]]
 name = "qibojit"
 version = "0.1.19"
-source = { git = "https://github.com/qiboteam/qibojit.git?branch=main#a59d3c3ca82dc87acebcee0ce83e0da014f3d39b" }
+source = { git = "https://github.com/qiboteam/qibojit.git?branch=main#ab5c7b8eee77cabc1bcbc2ba7a306f6ce901a93d" }
 dependencies = [
     { name = "numba" },
     { name = "psutil" },

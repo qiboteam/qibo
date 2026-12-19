@@ -5,9 +5,17 @@ import random
 
 import pytest
 
-from qibo import Circuit, gates
-from qibo.models import FPQAA, OAA, QAA, QSearch, amplification_operator
-from qibo.quantum_info import random_unitary
+from qibo import Circuit, gates, hamiltonians
+from qibo.models import (
+    FPQAA,
+    OAA,
+    QAA,
+    QSearch,
+    amplification_operator,
+    block_encoding_circuit,
+    spectral_projector,
+)
+from qibo.quantum_info import fidelity, random_unitary
 
 
 def test_amplification_circuits_errors():
@@ -551,6 +559,52 @@ def test_qaa_probability(backend, seed):
         amplification_operator(algorithm, oracle).queue
     )
     assert _good_probability(backend, circuit, good) >= max(initial, 1 - initial) - 1e-8
+
+
+@pytest.mark.parametrize("niterations", [1, 2])
+def test_qaa_reflector_ground_state(backend, niterations):
+    """The reflector about the eigenstates below an energy is an oracle that amplifies the
+    ground state, as in Lin and Tong, *Quantum* 4, 372 (2020). The sign of the oracle only
+    changes the global phase."""
+    nsystem = 2
+    hamiltonian = hamiltonians.TFIM(nsystem, h=2.0, dense=True, backend=backend)
+    energies, vectors = backend.eigh(hamiltonian.matrix)
+    shift = float(energies[0] + energies[1]) / 2
+
+    block, alpha, nauxiliary = block_encoding_circuit(
+        hamiltonian.matrix, backend=backend
+    )
+    # the oracle is the reflector, which equals minus the sign of H - mu
+    oracle, _ = spectral_projector(
+        block,
+        alpha,
+        nauxiliary,
+        shift,
+        delta=float(energies[1] - energies[0]) / (2 * (alpha + abs(shift))),
+        epsilon=1e-4,
+        reflector=True,
+        backend=backend,
+    )
+
+    # initial state on the system qubits, with the auxiliary qubits in |0>
+    algorithm = Circuit(oracle.nqubits)
+    algorithm.add(
+        gates.RY(qubit, 0.25)
+        for qubit in range(oracle.nqubits - nsystem, oracle.nqubits)
+    )
+    ground = backend.zeros(2**oracle.nqubits, dtype=backend.complex128)
+    ground[: 2**nsystem] = vectors[:, 0]
+    overlap = fidelity(algorithm(backend=backend).state(), ground, backend=backend)
+    theta = math.asin(math.sqrt(overlap))
+
+    circuit = QAA(
+        algorithm, oracle, niterations=niterations, measure=False, backend=backend
+    )
+    state = circuit(backend=backend).state()
+
+    assert fidelity(state, ground, backend=backend) == pytest.approx(
+        math.sin((2 * niterations + 1) * theta) ** 2, abs=1e-3
+    )
 
 
 @pytest.mark.parametrize("nqubits", [2, 3, 4])

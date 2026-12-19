@@ -9,7 +9,10 @@ from qibo.backends import Backend, _check_backend
 from qibo.config import raise_error
 from qibo.hamiltonians import Hamiltonian, SymbolicHamiltonian
 from qibo.models.algorithms._signal_processing import _spectral_factor
-from qibo.models.algorithms.block_encoding import block_encoding_circuit
+from qibo.models.algorithms.block_encoding import (
+    block_encoding_circuit,
+    shifted_block_encoding,
+)
 from qibo.models.algorithms.lcu import lcu_circuit
 from qibo.models.circuit import Circuit
 
@@ -467,6 +470,245 @@ def qsvt_phases(coefficients: ArrayLike, backend: Backend = None) -> ArrayLike:
     phases[degree] = angles[degree] + degree * math.pi / 2
 
     return phases
+
+
+def sign_polynomial(delta: float, epsilon: float, backend: Backend = None) -> ArrayLike:
+    """Computes the Chebyshev series of an odd polynomial that approximates the sign function.
+
+    For :math:`0 < \\delta < 1` and :math:`0 < \\epsilon < 1`, it returns an odd polynomial
+    :math:`S(x; \\delta, \\epsilon)`, with :math:`|S(x; \\delta, \\epsilon)| \\le 1` for
+    :math:`x \\in [-1, 1]` and :math:`|S(x; \\delta, \\epsilon) - \\operatorname{sign}(x)| \\le
+    \\epsilon` for :math:`\\delta \\le |x| \\le 1`, as in Lemma 3 of Ref. [1]. Its degree is
+    :math:`O(\\log(1 / \\epsilon) / \\delta)`.
+
+    Following Ref. [2], :math:`\\operatorname{sign}(x)` is approximated by
+    :math:`\\operatorname{erf}(k x)`, with :math:`\\operatorname{erf}` the error function and
+    :math:`k = (\\sqrt{2} / \\delta) \\sqrt{\\log(2 / (\\pi \\eta^{2}))}`, so that the error is
+    at most :math:`\\eta = \\epsilon / 4` for :math:`|x| \\ge \\delta`. The error function is
+    interpolated at Chebyshev nodes, and its series is truncated at the lowest odd degree
+    for which the sum of the moduli of the discarded coefficients is at most :math:`\\eta`.
+    The series is then divided by :math:`1 + \\eta`, so that its modulus is bounded by one.
+    The error function is evaluated with ``backend.erf``, so ``backend`` must implement it.
+
+    The output is the input of :func:`qibo.models.qsvt_phases` for the reflector of
+    Ref. [1], :math:`-S((H - \\mu \\mathbb{1}) / \\alpha)`, where :math:`H` is a Hamiltonian
+    with normalization :math:`\\alpha`, :math:`\\mu` is an energy and :math:`\\mathbb{1}` is
+    the identity. The shifted block encoding is that of
+    :func:`qibo.models.shifted_block_encoding`.
+
+    Example:
+        Apply :math:`S` to the eigenvalues :math:`\\pm 1/2` of :math:`Z / 2`, with
+        :math:`Z` the Pauli-:math:`Z` matrix, which maps :math:`\\ket{+}` to
+        :math:`\\ket{-}` up to :math:`\\epsilon`.
+
+        .. testcode::
+
+            from qibo import Circuit, gates, get_backend
+            from qibo.models import (
+                block_encoding_circuit,
+                qsvt_circuit,
+                qsvt_phases,
+                sign_polynomial,
+            )
+
+            backend = get_backend()
+
+            block, _, nauxiliary = block_encoding_circuit(backend.matrices.Z / 2)
+            coefficients = sign_polynomial(delta=0.25, epsilon=1e-3)
+            transformation = qsvt_circuit(block, qsvt_phases(coefficients), nauxiliary)
+
+            circuit = Circuit(transformation.nqubits)
+            circuit.add(gates.H(transformation.nqubits - 1))
+            circuit.add(transformation)
+
+            target = Circuit(1)
+            target.add(gates.X(0))
+            target.add(gates.H(0))
+
+            state = circuit().state()[:2]
+            print(backend.allclose(state, target().state(), atol=1e-3))
+
+        .. testoutput::
+
+            True
+
+    Args:
+        delta (float): half-width :math:`\\delta` of the interval around zero where the
+            sign function is not approximated, in :math:`(0, 1)`.
+        epsilon (float): approximation error :math:`\\epsilon`, in :math:`(0, 1)`.
+        backend (:class:`qibo.backends.abstract.Backend`, optional): backend to be
+            used in the calculation. If ``None``, it uses the current backend.
+            Defaults to ``None``.
+
+    Returns:
+        ArrayLike: real Chebyshev coefficients :math:`(c_{0}, \\dots, c_{d})`, with
+        :math:`d` odd and the coefficients of even order equal to zero.
+
+    References:
+        1. L. Lin and Y. Tong, *Near-optimal ground state preparation*, `Quantum 4, 372
+        (2020) <https://doi.org/10.22331/q-2020-12-14-372>`_.
+        2. G. H. Low and I. L. Chuang, *Optimal Hamiltonian Simulation by Quantum
+        Signal Processing*, `Phys. Rev. Lett. 118, 010501 (2017)
+        <https://doi.org/10.1103/PhysRevLett.118.010501>`_.
+    """
+    backend = _check_backend(backend)
+
+    if not 0.0 < delta < 1.0:
+        raise_error(ValueError, f"``delta`` must be in (0, 1), but is {delta}.")
+
+    if not 0.0 < epsilon < 1.0:
+        raise_error(ValueError, f"``epsilon`` must be in (0, 1), but is {epsilon}.")
+
+    tolerance = epsilon / 4
+    steepness = float(
+        backend.sqrt(2 * backend.log(2 / (math.pi * tolerance**2))) / delta
+    )
+
+    # Chebyshev coefficients from the values at the nodes cos(pi j / N), j = 0, ..., N,
+    # with the discrete cosine transform as the FFT of their even extension. The number of
+    # nodes is doubled until the second half of the coefficients is negligible.
+    for power in range(4, 25):
+        nnodes = 2**power
+        nodes = backend.cos(
+            math.pi * backend.arange(nnodes + 1, dtype=backend.float64) / nnodes
+        )
+        values = backend.erf(steepness * nodes)
+        extension = backend.concatenate((values, backend.flip(values[1:-1])))
+        coefficients = backend.real(backend.fft(extension))[: nnodes + 1] / nnodes
+        coefficients[0] /= 2
+        coefficients[nnodes] /= 2
+        if (
+            float(backend.sum(backend.abs(coefficients[nnodes // 2 :])))
+            <= 1e-2 * tolerance
+        ):
+            break
+    else:  # pragma: no cover
+        raise_error(RuntimeError, "Chebyshev series of the error function not found.")
+
+    # tails[j] is the sum of the moduli of the coefficients of order larger than j
+    moduli = backend.flip(backend.abs(coefficients))
+    tails = backend.flip(backend.cumsum(moduli) - moduli)
+    degree = int(backend.flatnonzero(tails <= tolerance)[0])
+    degree += 1 - degree % 2
+
+    coefficients = coefficients[: degree + 1]
+    coefficients[::2] = 0.0
+
+    return coefficients / (1 + tolerance)
+
+
+def spectral_projector(
+    block_encoding: Circuit,
+    alpha: float,
+    nauxiliary: int,
+    shift: float,
+    delta: float,
+    epsilon: float,
+    reflector: bool = False,
+    backend: Backend = None,
+) -> tuple[Circuit, int]:
+    """Creates a block encoding of the projector onto the eigenstates below an energy.
+
+    Let ``block_encoding`` block-encode :math:`H / \\alpha`, with :math:`H = \\sum_{k}
+    \\lambda_{k} \\, \\ket{\\psi_{k}}\\!\\bra{\\psi_{k}}` Hermitian and :math:`m` auxiliary
+    qubits, and let :math:`\\mu` be ``shift``. The reflector and the projector onto the
+    eigenstates with energies below :math:`\\mu` are
+
+    .. math::
+        R_{<\\mu} = \\sum_{k : \\lambda_{k} < \\mu} \\ket{\\psi_{k}}\\!\\bra{\\psi_{k}}
+        - \\sum_{k : \\lambda_{k} > \\mu} \\ket{\\psi_{k}}\\!\\bra{\\psi_{k}} \\, ,
+        \\quad P_{<\\mu} = \\frac{\\mathbb{1} + R_{<\\mu}}{2} \\, ,
+
+    with :math:`\\mathbb{1}` the identity. Following Ref. [1], the reflector
+    :math:`\\text{REF}(\\mu, \\delta, \\epsilon)` is the QSVT of
+    :func:`qibo.models.shifted_block_encoding` with the polynomial :math:`-S(x; \\delta,
+    \\epsilon)` of :func:`qibo.models.sign_polynomial`, on :math:`m + 2` auxiliary qubits.
+    The projector :math:`\\text{PROJ}(\\mu, \\delta, \\epsilon)` adds one auxiliary qubit,
+    at the first position, with a Hadamard gate, the reflector controlled by it, and a
+    second Hadamard gate. If every eigenvalue satisfies :math:`|\\lambda_{k} - \\mu| \\geq
+    \\delta \\, (\\alpha + |\\mu|)`, the blocks with the auxiliary qubits in
+    :math:`\\ket{0}` are :math:`\\epsilon`-close to :math:`R_{<\\mu}` and
+    :math:`\\epsilon / 2`-close to :math:`P_{<\\mu}`, respectively, in operator norm
+    (Lemma 5 of Ref. [1]). For the projector, the block with the first auxiliary qubit in
+    :math:`\\ket{1}` and the others in :math:`\\ket{0}` is :math:`\\epsilon / 2`-close to
+    :math:`\\mathbb{1} - P_{<\\mu}`.
+
+    Example:
+        Project :math:`\\ket{+}` onto the eigenstate of :math:`Z / 2` with negative
+        energy, with :math:`Z` the Pauli-:math:`Z` matrix, which gives
+        :math:`\\ket{1} / \\sqrt{2}`.
+
+        .. testcode::
+
+            from qibo import Circuit, gates, get_backend
+            from qibo.models import block_encoding_circuit, spectral_projector
+
+            backend = get_backend()
+
+            block, alpha, nauxiliary = block_encoding_circuit(backend.matrices.Z / 2)
+            projector, _ = spectral_projector(
+                block, alpha, nauxiliary, shift=0.0, delta=0.25, epsilon=1e-3
+            )
+
+            circuit = Circuit(projector.nqubits)
+            circuit.add(gates.H(projector.nqubits - 1))
+            circuit.add(projector)
+
+            target = Circuit(1)
+            target.add(gates.X(0))
+
+            state = circuit().state()[:2]
+            print(backend.allclose(state, target().state() / 2**0.5, atol=1e-3))
+
+        .. testoutput::
+
+            True
+
+    Args:
+        block_encoding (:class:`qibo.models.circuit.Circuit`): circuit that block-encodes
+            :math:`H / \\alpha`, with its auxiliary qubits at the first qubits.
+        alpha (float): normalization :math:`\\alpha > 0` of ``block_encoding``.
+        nauxiliary (int): number :math:`m` of auxiliary qubits of ``block_encoding``.
+        shift (float): energy :math:`\\mu`.
+        delta (float): half-width :math:`\\delta` of the window of the sign polynomial,
+            in units of :math:`\\alpha + |\\mu|`, in :math:`(0, 1)`. Ref. [1] uses
+            :math:`\\delta = \\Delta / (4 \\alpha)` for a gap :math:`\\Delta / 2` between
+            :math:`\\mu` and the spectrum.
+        epsilon (float): precision :math:`\\epsilon` of the reflector, in :math:`(0, 1)`.
+        reflector (bool, optional): if ``True``, returns the reflector instead of the
+            projector. Defaults to ``False``.
+        backend (:class:`qibo.backends.abstract.Backend`, optional): backend to be
+            used in the calculation. If ``None``, it uses the current backend.
+            Defaults to ``None``.
+
+    Returns:
+        tuple: circuit, with the auxiliary qubits at the first qubits, and its number of
+        auxiliary qubits, :math:`m + 2` for the reflector and :math:`m + 3` for the
+        projector.
+
+    References:
+        1. L. Lin and Y. Tong, *Near-optimal ground state preparation*, `Quantum 4, 372
+        (2020) <https://doi.org/10.22331/q-2020-12-14-372>`_.
+    """
+    backend = _check_backend(backend)
+
+    block_encoding, _, nauxiliary = shifted_block_encoding(
+        block_encoding, alpha, nauxiliary, shift, backend=backend
+    )
+    coefficients = sign_polynomial(delta, epsilon, backend=backend)
+    reflection = qsvt_circuit(
+        block_encoding, qsvt_phases(-coefficients, backend=backend), nauxiliary
+    )
+
+    if reflector:
+        return reflection, nauxiliary + 1
+
+    projector = Circuit(reflection.nqubits + 1)
+    projector.add(gates.H(0))
+    projector.add(reflection.on_qubits(*range(1, projector.nqubits)).controlled_by(0))
+    projector.add(gates.H(0))
+
+    return projector, nauxiliary + 2
 
 
 def _chebyshev_series(
