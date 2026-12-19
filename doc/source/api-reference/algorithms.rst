@@ -345,6 +345,14 @@ Ground energy search
 .. autofunction:: qibo.models.ground_energy_search
 
 
+Ground state preparation
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. autofunction:: qibo.models.ground_state_preparation
+
+.. autofunction:: qibo.models.low_energy_state_preparation
+
+
 Hamiltonian diagonalization
 ---------------------------
 
