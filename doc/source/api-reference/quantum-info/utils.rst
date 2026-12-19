@@ -11,6 +11,12 @@ Bitstring to phase
 .. autofunction:: qibo.quantum_info.bitstring_to_phase
 
 
+Estimate binary amplitude
+-------------------------
+
+.. autofunction:: qibo.quantum_info.estimate_binary_amplitude
+
+
 Estimate phase
 --------------
 

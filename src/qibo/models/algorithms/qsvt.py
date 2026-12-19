@@ -488,6 +488,7 @@ def sign_polynomial(delta: float, epsilon: float, backend: Backend = None) -> Ar
     interpolated at Chebyshev nodes, and its series is truncated at the lowest odd degree
     for which the sum of the moduli of the discarded coefficients is at most :math:`\\eta`.
     The series is then divided by :math:`1 + \\eta`, so that its modulus is bounded by one.
+    The error function is evaluated with ``backend.erf``, so ``backend`` must implement it.
 
     The output is the input of :func:`qibo.models.qsvt_phases` for the reflector of
     Ref. [1], :math:`-S((H - \\mu \\mathbb{1}) / \\alpha)`, where :math:`H` is a Hamiltonian

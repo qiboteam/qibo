@@ -156,6 +156,12 @@ Quantum Amplitude Estimation (QAE)
 .. autofunction:: qibo.models.QAE
 
 
+Binary amplitude estimation
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. autofunction:: qibo.models.BAE
+
+
 Quantum Counting
 ^^^^^^^^^^^^^^^^
 
