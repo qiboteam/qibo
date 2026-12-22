@@ -290,8 +290,9 @@ def sample_training_circuit_cdr(
         sigma (float, optional): standard devation of the Gaussian distribution
             used for sampling.
         seed (int or :class:`numpy.random.Generator`, optional): Either a generator of random
-            numbers or a fixed seed to initialize a generator. If ``None``, initializes
-            a generator with a random seed. Default: ``None``.
+            numbers or a fixed seed to initialize a generator. If ``None``, the backend's
+            current random number generator is used and its state is not reset.
+            Default: ``None``.
         backend (:class:`qibo.backends.abstract.Backend`, optional): backend to be used
             in the execution. If ``None``, it uses the current backend.
             Defaults to ``None``.
@@ -300,7 +301,8 @@ def sample_training_circuit_cdr(
         :class:`qibo.models.Circuit`: The sampled circuit.
     """
     backend = _check_backend(backend)
-    backend.set_seed(seed)
+    if seed is not None:
+        backend.set_seed(seed)
 
     if replacement_gates is None:
         replacement_gates = [(gates.RZ, {"theta": n * np.pi / 2}) for n in range(4)]
@@ -653,7 +655,7 @@ def vnCDR(
         readout = {}
 
     training_circuits = [
-        sample_training_circuit_cdr(circuit, seed=seed, backend=backend)
+        sample_training_circuit_cdr(circuit, backend=backend)
         for _ in range(n_training_samples)
     ]
     train_val = {"noise-free": [], "noisy": []}
