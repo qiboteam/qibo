@@ -223,6 +223,59 @@ def test_sample_training_circuit(backend, nqubits):
         sample_clifford_training_circuit(circuit, backend=backend)
 
 
+def test_cdr_seed_advances_across_training_samples(backend):
+    """A fixed seed initializes the generator once per call: training samples
+    differ within a call, and the same seed reproduces the sequence across calls."""
+    if backend.platform == "tensorflow":
+        backend.tf.config.threading.set_inter_op_parallelism_threads = 1
+        backend.tf.config.threading.set_intra_op_parallelism_threads = 1
+    else:
+        backend.set_threads(1)
+
+    circuit = Circuit(1, density_matrix=True)
+    circuit.add(gates.RX(0, theta=np.pi / 2))
+    for angle in (np.pi / 4, np.pi / 4, np.pi / 4, 0.3):
+        circuit.add(gates.RZ(0, theta=angle))
+    circuit.add(gates.RX(0, theta=np.pi / 2))
+    obs = SymbolicHamiltonian(np.prod([Z(0, backend=backend)]), backend=backend)
+    noise = get_noise_model(DepolarizingError(0.1), gates.RX)
+
+    def cdr_labels():
+        *_, train = CDR(
+            circuit=circuit.copy(True),
+            observable=obs,
+            noise_model=noise,
+            nshots=None,
+            n_training_samples=24,
+            full_output=True,
+            seed=1013,
+            backend=backend,
+        )
+        return np.round(
+            [float(np.real(backend.to_numpy(v))) for v in train["noise-free"]], 10
+        )
+
+    first = cdr_labels()
+    second = cdr_labels()
+    assert len(np.unique(first)) > 1
+    np.testing.assert_allclose(first, second)
+
+    *_, train = vnCDR(
+        circuit=circuit.copy(True),
+        observable=obs,
+        noise_levels=[0, 1],
+        noise_model=noise,
+        nshots=None,
+        n_training_samples=24,
+        insertion_gate="RX",
+        full_output=True,
+        seed=3,
+        backend=backend,
+    )
+    features = np.asarray(train["noisy"], dtype=float).reshape(24, 2)
+    assert len(np.unique(features, axis=0)) > 1
+
+
 @pytest.mark.parametrize(
     "nqubits,noise,insertion_gate,readout",
     [
