@@ -844,9 +844,9 @@ class ResetChannel(KrausChannel):
             )
         p_0, p_1 = probabilities
         if p_0 < 0:
-            raise_error(ValueError, "Invalid p_0 ({p_0} < 0).")
+            raise_error(ValueError, f"Invalid p_0 ({p_0} < 0).")
         if p_1 < 0:
-            raise_error(ValueError, "Invalid p_1 ({p_1} < 0).")
+            raise_error(ValueError, f"Invalid p_1 ({p_1} < 0).")
         if p_0 + p_1 > 1 + PRECISION_TOL:
             raise_error(
                 ValueError, f"Invalid probabilities (p_0 + p_1 = {p_0 + p_1} > 1)."
