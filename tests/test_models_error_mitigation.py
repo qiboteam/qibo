@@ -6,11 +6,12 @@ import pytest
 
 from qibo import Circuit, gates
 from qibo.backends import construct_backend
-from qibo.hamiltonians import SymbolicHamiltonian
+from qibo.hamiltonians import Hamiltonian, SymbolicHamiltonian
 from qibo.models.error_mitigation import (
     CDR,
     ICS,
     ZNE,
+    _trex_expectation,
     get_expectation_val_with_readout_mitigation,
     get_response_matrix,
     sample_clifford_training_circuit,
@@ -19,6 +20,7 @@ from qibo.models.error_mitigation import (
 )
 from qibo.noise import DepolarizingError, NoiseModel, ReadoutError
 from qibo.quantum_info import random_stochastic_matrix
+from qibo.result import MeasurementOutcomes
 from qibo.symbols import Z
 
 
@@ -321,6 +323,108 @@ def test_vncdr_exact_simulation(backend):
         backend=backend,
     )
     assert np.isfinite(estimate)
+
+
+@pytest.mark.parametrize("weight", [-1.0, 0.0, 2.0])
+def test_trex_weighted_pauli(backend, weight):
+    circuit = Circuit(1, density_matrix=True)
+    circuit.add(gates.X(0))
+    circuit.add(gates.M(0))
+    observable = Hamiltonian(1, np.diag([weight, -weight]), backend=backend)
+    result = get_expectation_val_with_readout_mitigation(
+        circuit,
+        observable,
+        NoiseModel(),
+        nshots=64,
+        readout={"ncircuits": 4},
+        seed=13,
+        backend=backend,
+    )
+    assert result == -weight
+
+
+@pytest.mark.parametrize("dense", [True, False])
+def test_trex_sum(backend, dense):
+    # The complete observable has zero expectation on the calibration state.
+    circuit = Circuit(2, density_matrix=True)
+    circuit.add(gates.X(0))
+    z0, z1 = Z(0, backend=backend), Z(1, backend=backend)
+    observable = SymbolicHamiltonian(3 - 2 * z0 - z0 * z1, backend=backend)
+    if dense:
+        observable = observable.dense
+    result = get_expectation_val_with_readout_mitigation(
+        circuit,
+        observable,
+        NoiseModel(),
+        nshots=64,
+        readout={"ncircuits": 4},
+        seed=13,
+        backend=backend,
+    )
+    assert result == 6.0
+
+
+@pytest.mark.parametrize("dense", [True, False])
+def test_trex_distinct_parity_scales(backend, dense):
+    # Bit-flip probabilities 1/4 and 1/8 give different parity scales.
+    # The target distribution is the reference with the first bit flipped.
+    def outcomes(counts):
+        return MeasurementOutcomes.from_frequencies(
+            counts,
+            nqubits=2,
+            backend=backend,
+        )
+
+    target = outcomes({0: 7, 1: 1, 2: 21, 3: 3})
+    reference = outcomes({0: 21, 1: 3, 2: 7, 3: 1})
+    z0, z1 = Z(0, backend=backend), Z(1, backend=backend)
+    observable = SymbolicHamiltonian(2 + z0 - 2 * z1 + 3 * z0 * z1, backend=backend)
+    if dense:
+        observable = observable.dense
+    assert _trex_expectation(observable, target, reference) == -4.0
+    with pytest.raises(ValueError, match="Zero TREX calibration"):
+        _trex_expectation(observable, target, outcomes({0: 1, 2: 1}))
+
+
+def test_trex_measurement_order(backend):
+    from scipy.sparse import csr_matrix
+
+    from qibo.symbols import X
+
+    # Qubit zero is the rightmost measured bit and is in state |1>.
+    target = MeasurementOutcomes.from_frequencies(
+        {"01": 1}, qubits=(1, 0), backend=backend
+    )
+    reference = MeasurementOutcomes.from_frequencies(
+        {"00": 1}, qubits=(1, 0), backend=backend
+    )
+    observable = Hamiltonian(
+        2, csr_matrix(np.diag([1.0, 3.0, -3.0, -1.0])), backend=backend
+    )
+    assert _trex_expectation(observable, target, reference) == -3.0
+    with pytest.raises(NotImplementedError, match="not diagonal"):
+        _trex_expectation(
+            Hamiltonian(2, np.ones((4, 4)), backend=backend), target, reference
+        )
+    with pytest.raises(NotImplementedError, match="Pauli Z"):
+        _trex_expectation(
+            SymbolicHamiltonian(X(0, backend=backend), backend=backend),
+            target,
+            reference,
+        )
+
+
+def test_trex_identity(backend):
+    from qibo.symbols import I
+
+    circuit = Circuit(1, density_matrix=True)
+    observable = SymbolicHamiltonian(2 * I(0, backend=backend), backend=backend)
+    assert (
+        get_expectation_val_with_readout_mitigation(
+            circuit, observable, readout={"ncircuits": 4}, backend=backend
+        )
+        == 2.0
+    )
 
 
 @pytest.mark.parametrize("nqubits,nmeas", [(3, 2)])
