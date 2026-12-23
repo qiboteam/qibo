@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import ArrayLike
 from scipy.optimize import curve_fit
+from scipy.sparse import issparse
 
 from qibo import gates
 from qibo.backends import (
@@ -952,6 +953,72 @@ def apply_randomized_readout_mitigation(
     return results
 
 
+def _trex_expectation(observable, result, calibration):
+    """Calibrate each measured Pauli parity before applying its coefficient."""
+    from qibo.quantum_info._superoperator_transformations import (
+        _fast_walsh_hadamard_transform,
+    )
+    from qibo.symbols import I, Z
+
+    qubits = result.measurement_gate.qubits
+    target = result.frequencies(binary=False)
+    reference = calibration.frequencies(binary=False)
+
+    def parity(frequencies, mask):
+        return sum(
+            (-1) ** (int(state) & mask).bit_count() * count
+            for state, count in frequencies.items()
+        ) / sum(frequencies.values())
+
+    def corrected(support):
+        mask = 0
+        for qubit in support:
+            mask ^= 1 << (len(qubits) - 1 - qubits.index(qubit))
+        scale = parity(reference, mask)
+        if scale == 0:
+            raise_error(ValueError, f"Zero TREX calibration for parity mask {mask}.")
+        return parity(target, mask) / scale
+
+    if isinstance(observable, SymbolicHamiltonian):
+        # Avoid building an exponential matrix for a sparse sum of terms.
+        value = 0.0
+        for term in observable.terms:
+            if any(not isinstance(factor, (I, Z)) for factor in term.factors):
+                raise_error(NotImplementedError, "TREX requires Pauli Z strings.")
+            support = (
+                factor.target_qubit
+                for factor in term.factors
+                if not isinstance(factor, I)
+            )
+            if term.coefficient.real:
+                value += term.coefficient.real * corrected(support)
+        return float(value + observable.constant.real)
+
+    # Walsh coefficients of the diagonal are the weights of its Z strings.
+    matrix = observable.matrix
+    if issparse(matrix):
+        diagonal = matrix.diagonal()
+        nonzero = matrix.count_nonzero()
+    else:
+        matrix = observable.backend.to_numpy(matrix)
+        diagonal = np.diag(matrix)
+        nonzero = np.count_nonzero(matrix)
+    if nonzero != np.count_nonzero(diagonal):
+        raise_error(NotImplementedError, "Observable is not diagonal.")
+    coefficients = _fast_walsh_hadamard_transform(
+        diagonal.real.astype(float), backend=SIMULATION_BACKEND()
+    ) / len(diagonal)
+    value = 0.0
+    for index in np.flatnonzero(coefficients):
+        support = (
+            qubit
+            for qubit in range(observable.nqubits)
+            if index & (1 << (observable.nqubits - 1 - qubit))
+        )
+        value += coefficients[index] * corrected(support)
+    return float(value)
+
+
 def get_expectation_val_with_readout_mitigation(
     circuit: "Circuit",  # type: ignore
     observable: Hamiltonian | SymbolicHamiltonian,
@@ -962,7 +1029,11 @@ def get_expectation_val_with_readout_mitigation(
     seed: int | None = None,
     backend: Backend | None = None,
 ):
-    """CDR: Applies readout error mitigation to the given circuit and observable.
+    """Applies readout error mitigation to the given circuit and observable.
+
+    Randomized readout mitigation calibrates each Pauli parity separately
+    for diagonal matrices and symbolic sums of Pauli Z strings.
+    A zero calibration for a contributing parity raises a ``ValueError``.
 
     Args:
         circuit (:class:`qibo.models.Circuit`): input circuit.
@@ -1002,12 +1073,19 @@ def get_expectation_val_with_readout_mitigation(
     if len(circuit.measurements) == 0:
         circuit = circuit.copy()
         circuit._final_state = None
-        qubits = [
-            factor.target_qubit
-            for term in observable.terms
-            for factor in term.factors
-            if factor.__class__.__name__ != "I"
-        ]
+        if isinstance(observable, SymbolicHamiltonian):
+            qubits = sorted(
+                {
+                    factor.target_qubit
+                    for term in observable.terms
+                    for factor in term.factors
+                    if factor.__class__.__name__ != "I"
+                }
+            )
+            if not qubits:
+                return float(observable.constant.real)
+        else:
+            qubits = range(observable.nqubits)
         circuit.add(gates.M(*qubits))
 
     if "ncircuits" in readout:
@@ -1016,8 +1094,11 @@ def get_expectation_val_with_readout_mitigation(
             noise_model,
             nshots,
             readout["ncircuits"],
+            qubit_map=qubit_map,
+            seed=seed,
             backend=backend,
         )
+        return _trex_expectation(observable, circuit_result, circuit_result_cal)
     else:
         circuit_result = _execute_circuit(
             circuit, qubit_map, noise_model, nshots, backend=backend
@@ -1029,12 +1110,7 @@ def get_expectation_val_with_readout_mitigation(
                 readout.get("ibu_iters", None),
             )
 
-    exp_val = circuit_result.expectation_from_samples(observable)
-
-    if "ncircuits" in readout:
-        return float(exp_val / circuit_result_cal.expectation_from_samples(observable))
-
-    return float(exp_val)
+    return float(circuit_result.expectation_from_samples(observable))
 
 
 def sample_clifford_training_circuit(
