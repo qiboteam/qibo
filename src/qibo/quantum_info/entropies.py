@@ -998,6 +998,8 @@ def relative_tsallis_entropy(
     if alpha == 1.0:
         return relative_von_neumann_entropy(state, target, base=base, backend=backend)
 
+    backend = _check_backend(backend)
+
     if not isinstance(alpha, (float, int)):
         raise_error(
             TypeError,
@@ -1008,9 +1010,6 @@ def relative_tsallis_entropy(
         raise_error(
             ValueError, f"``alpha`` must be in the interval [0, 2], but it is {alpha}."
         )
-
-    if alpha < 1.0:
-        alpha = 2 - alpha
 
     factor = 1 - alpha
 
