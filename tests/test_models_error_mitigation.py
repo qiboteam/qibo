@@ -12,6 +12,7 @@ from qibo.models.error_mitigation import (
     ICS,
     ZNE,
     get_expectation_val_with_readout_mitigation,
+    get_gammas,
     get_response_matrix,
     sample_clifford_training_circuit,
     sample_training_circuit_cdr,
@@ -136,6 +137,39 @@ def test_zne(backend, nqubits, noise, solve, GUF, insertion_gate, readout):
     )
 
     assert backend.abs(exact - estimate) <= backend.abs(exact - noisy)
+
+
+@pytest.mark.parametrize(
+    "noise_levels", [[0, 1], [0, 1, 2, 3], [0, 2], [0, 1, 3], [1, 2, 5], [3, 0, 1]]
+)
+def test_get_gammas(noise_levels):
+    """Test the closed-form coefficients, also for levels with gaps."""
+    noise_levels = np.array(noise_levels)
+    gammas = get_gammas(noise_levels, analytical=False)
+
+    np.testing.assert_allclose(gammas, get_gammas(noise_levels, analytical=True))
+    np.testing.assert_allclose(np.sum(gammas), 1.0)
+
+
+@pytest.mark.parametrize("solve", [False, True])
+@pytest.mark.parametrize("noise_levels", [[0, 1], [0, 2], [0, 1, 3]])
+def test_zne_noiseless(backend, noise_levels, solve):
+    """Test that ZNE does not change the expectation value without noise."""
+    circuit = Circuit(2)
+    circuit.add(gates.X(1))
+    circuit.add(gates.CNOT(0, 1))
+    observable = SymbolicHamiltonian(Z(0, backend=backend), nqubits=2, backend=backend)
+
+    estimate = ZNE(
+        circuit=circuit,
+        observable=observable,
+        noise_levels=np.array(noise_levels),
+        nshots=None,
+        solve_for_gammas=solve,
+        backend=backend,
+    )
+
+    backend.assert_allclose(estimate, 1.0, atol=1e-10)
 
 
 @pytest.mark.parametrize("nqubits", [3])

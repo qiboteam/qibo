@@ -1,6 +1,5 @@
 """Error Mitigation Methods."""
 
-import math
 from collections.abc import Callable
 from functools import cache, reduce
 from inspect import signature
@@ -53,34 +52,25 @@ def get_gammas(noise_levels: ArrayLike, analytical: bool = True):
             the number of CNOT pairs to be inserted. The canonical ZNE
             noise levels are obtained as ``2 * c + 1``.
         analytical (bool, optional): if ``True``, computes the coeffients by solving the
-            linear system. If ``False``, use the analytical solution valid
-            for the CNOT insertion method. Default is ``True``.
+            linear system. If ``False``, use the closed-form solution of the same
+            system, i.e. the Lagrange polynomials evaluated at zero noise.
+            Default is ``True``.
 
     Returns:
         numpy.ndarray: the computed coefficients.
     """
+    noise_levels = 2 * np.asarray(noise_levels) + 1
+
     if analytical:
-        noise_levels = 2 * noise_levels + 1
         a_matrix = np.array([noise_levels**power for power in range(len(noise_levels))])
         b_vector = np.zeros(len(noise_levels))
         b_vector[0] = 1
         zne_coefficients = np.linalg.solve(a_matrix, b_vector)
     else:
-        max_noise_level = noise_levels[-1]
-        zne_coefficients = np.array(
-            [
-                1
-                / (2 ** (2 * max_noise_level) * math.factorial(item))
-                * (-1) ** item
-                / (1 + 2 * item)
-                * math.factorial(1 + 2 * max_noise_level)
-                / (
-                    math.factorial(max_noise_level)
-                    * math.factorial(max_noise_level - item)
-                )
-                for item in noise_levels
-            ]
-        )
+        zne_coefficients = np.empty(len(noise_levels))
+        for index, noise_level in enumerate(noise_levels):
+            others = np.delete(noise_levels, index)
+            zne_coefficients[index] = np.prod(others / (others - noise_level))
 
     return zne_coefficients
 
