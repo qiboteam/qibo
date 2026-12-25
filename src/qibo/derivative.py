@@ -4,6 +4,22 @@ from qibo.config import raise_error
 from qibo.hamiltonians.abstract import AbstractHamiltonian
 
 
+def _execute(circuit, initial_state, backend, **kwargs):
+    """Execute ``circuit`` on a copy of ``initial_state``.
+
+    Some backends update the state in-place, so without the copy a second execution
+    would start from the final state of the first one.
+    """
+    if hasattr(initial_state, "dtype"):
+        initial_state = backend.cast(
+            initial_state, dtype=initial_state.dtype, copy=True
+        )
+
+    return backend.execute_circuit(
+        circuit=circuit, initial_state=initial_state, **kwargs
+    )
+
+
 def parameter_shift(
     circuit,
     hamiltonian,
@@ -126,7 +142,7 @@ def parameter_shift(
     circuit.set_parameters(shifted)
 
     if nshots is None:
-        backend.execute_circuit(circuit=circuit, initial_state=initial_state).state()
+        _execute(circuit, initial_state, backend)
         # forward evaluation
         forward = hamiltonian.expectation(circuit)
 
@@ -134,19 +150,20 @@ def parameter_shift(
         shifted[parameter_index] -= 2 * s
         circuit.set_parameters(shifted)
 
+        _execute(circuit, initial_state, backend)
         backward = hamiltonian.expectation(circuit)
 
     # same but using expectation from samples
     else:
-        forward = backend.execute_circuit(
-            circuit=circuit, initial_state=initial_state, nshots=nshots
+        forward = _execute(
+            circuit, initial_state, backend, nshots=nshots
         ).expectation_from_samples(hamiltonian)
 
         shifted[parameter_index] -= 2 * s
         circuit.set_parameters(shifted)
 
-        backward = backend.execute_circuit(
-            circuit=circuit, initial_state=initial_state, nshots=nshots
+        backward = _execute(
+            circuit, initial_state, backend, nshots=nshots
         ).expectation_from_samples(hamiltonian)
 
     circuit.set_parameters(original)
@@ -210,13 +227,14 @@ def finite_differences(
     circuit.set_parameters(shifted)
 
     # forward evaluation
-    backend.execute_circuit(circuit=circuit, initial_state=initial_state).state()
+    _execute(circuit, initial_state, backend)
     forward = hamiltonian.expectation(circuit)
 
     # backward shift and evaluation
     shifted[parameter_index] -= 2 * step_size
     circuit.set_parameters(shifted)
 
+    _execute(circuit, initial_state, backend)
     backward = hamiltonian.expectation(circuit)
 
     circuit.set_parameters(parameters)

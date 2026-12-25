@@ -102,6 +102,47 @@ def test_two_qubit_parameter_shift(backend, gate_cls, obs):
     backend.assert_allclose(psr, fd, atol=1e-6)
 
 
+@pytest.mark.parametrize(
+    "method, kwargs, atol",
+    [
+        (parameter_shift, {}, 1e-8),
+        (parameter_shift, {"nshots": 100000}, 2e-2),
+        (finite_differences, {}, 1e-6),
+    ],
+)
+def test_derivative_with_initial_state(backend, method, kwargs, atol):
+    """Both shifted circuits should start from ``initial_state``, which should not change."""
+    backend.set_seed(42)
+    theta, phi = 0.3, 0.5
+
+    circuit = Circuit(1)
+    circuit.add(gates.RX(0, theta))
+    circuit.add(gates.RY(0, phi))
+    circuit.add(gates.M(0))
+
+    # the Bloch vector of this state is (0, 0.96, -0.28), so that
+    # <Z> = cos(phi) * (0.96 * sin(theta) - 0.28 * cos(theta))
+    amplitudes = np.array([0.6, 0.8j])
+    initial_state = backend.cast(amplitudes, dtype=amplitudes.dtype, copy=True)
+    targets = [
+        np.cos(phi) * (0.96 * np.cos(theta) + 0.28 * np.sin(theta)),
+        -np.sin(phi) * (0.96 * np.sin(theta) - 0.28 * np.cos(theta)),
+    ]
+
+    test_hamiltonian = hamiltonian(nqubits=1, backend=backend)
+
+    for index, target in enumerate(targets):
+        grad = method(
+            circuit,
+            test_hamiltonian,
+            parameter_index=index,
+            initial_state=initial_state,
+            **kwargs,
+        )
+        backend.assert_allclose(grad, target, atol=atol)
+        backend.assert_allclose(initial_state, amplitudes, atol=1e-12)
+
+
 @pytest.mark.parametrize("step_size", [10**-i for i in range(5, 10, 1)])
 def test_finite_differences(backend, step_size):
     # initializing the circuit
