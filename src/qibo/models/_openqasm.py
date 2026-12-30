@@ -163,7 +163,9 @@ class QASMParser:
         self.parser = openqasm3.parser
         self.defined_gates = {}
         self.q_registers = {}
-        self.c_registers = set()
+        self.c_registers = {}
+        self._scalar_q_registers = set()
+        self._scalar_c_registers = set()
 
     def to_circuit(self, qasm_string: str, **circuit_kwargs):
         """Converts a QASM program into a :class:`qibo.models.Circuit`.
@@ -181,6 +183,7 @@ class QASMParser:
         parsed = self.parser.parse(qasm_string, ignore_version=True)
         gates = []
         self.defined_gates, self.q_registers, self.c_registers = {}, {}, {}
+        self._scalar_q_registers, self._scalar_c_registers = set(), set()
 
         nqubits = 0
         for statement in parsed.statements:
@@ -189,11 +192,7 @@ class QASMParser:
             elif isinstance(statement, openqasm3.ast.QuantumMeasurementStatement):
                 gates.append(self._get_measurement(statement))
             elif isinstance(statement, openqasm3.ast.QubitDeclaration):
-                q_name, q_size = self._get_qubit(statement)
-                self.q_registers.update(
-                    {q_name: list(range(nqubits, nqubits + q_size))}
-                )
-                nqubits += q_size
+                nqubits = self._declare_qubit(statement, nqubits)
             elif isinstance(statement, openqasm3.ast.QuantumGateDefinition):
                 self._def_gate(statement)
             elif isinstance(statement, openqasm3.ast.QuantumBarrier):
@@ -201,44 +200,130 @@ class QASMParser:
             elif isinstance(statement, openqasm3.ast.Include):
                 continue
             elif isinstance(statement, openqasm3.ast.ClassicalDeclaration):
-                name = statement.identifier.name
-                size = statement.type.size.value
-                self.c_registers.update({name: list(range(size))})
+                measurement = self._declare_classical(statement)
+                if measurement is not None:
+                    gates.append(measurement)
             else:
                 raise_error(RuntimeError, f"Unsupported {type(statement)} statement.")
         circ = qibo.Circuit(nqubits, **circuit_kwargs)
         circ.add(self._merge_measurements(gates))
         return circ
 
+    def _declare_qubit(self, statement, nqubits: int) -> int:
+        """Registers a qubit declaration and returns the updated qubit count."""
+        q_name, q_size = self._get_qubit(statement)
+        self.q_registers.update({q_name: list(range(nqubits, nqubits + q_size))})
+        if statement.size is None:
+            self._scalar_q_registers.add(q_name)
+        return nqubits + q_size
+
+    def _declare_classical(self, statement):
+        """Registers a classical bit declaration and returns any
+        initializer measurement."""
+        if not isinstance(statement.type, openqasm3.ast.BitType):
+            raise_error(
+                RuntimeError,
+                f"Unsupported classical declaration type `{type(statement.type)}`.",
+            )
+        name = statement.identifier.name
+        size = 1 if statement.type.size is None else statement.type.size.value
+        self.c_registers.update({name: [None] * size})
+        if statement.type.size is None:
+            self._scalar_c_registers.add(name)
+        if isinstance(statement.init_expression, openqasm3.ast.QuantumMeasurement):
+            return self._get_measurement(
+                openqasm3.ast.QuantumMeasurementStatement(
+                    measure=statement.init_expression,
+                    target=statement.identifier,
+                )
+            )
+        if statement.init_expression is not None:
+            raise_error(
+                RuntimeError,
+                f"Unsupported initializer `{type(statement.init_expression)}` "
+                f"for classical declaration `{name}`.",
+            )
+        return None
+
+    def _resolve_measurement_qubits(self, qubit_node):
+        """Resolves the source operand of a measurement to ``(label, list[int])``."""
+        qubit = self._get_qubit(qubit_node)
+        if isinstance(qubit, str):
+            if qubit not in self.q_registers:
+                raise_error(KeyError, f"Undefined qubit register `{qubit}`.")
+            return qubit, list(self.q_registers[qubit])
+        return f"{qubit_node.name.name}[{qubit_node.indices[0][0].value}]", [qubit]
+
     def _get_measurement(self, measurement):
         """Converts a :class:`openqasm3.ast.QuantumMeasurementStatement` statement
         into :class:`qibo.gates.measurements.M`."""
-        qubit = self._get_qubit(measurement.measure.qubit)
+        src_label, source_qubits = self._resolve_measurement_qubits(
+            measurement.measure.qubit
+        )
+        if measurement.target is None:
+            return qibo.gates.M(*source_qubits)
+
         if hasattr(measurement.target, "indices"):
-            register = measurement.target.name.name
-            if register not in self.c_registers:
-                raise_error(ValueError, f"Undefined measurement register `{register}`.")
-            ind = measurement.target.indices[0][0].value
-            if ind >= len(self.c_registers[register]):
-                raise_error(
-                    IndexError,
-                    f"Index `{ind}` is out of bounds of register `{register}`.",
-                )
-            self.c_registers[register][ind] = qubit
-            qubits = (qubit,)
-        else:
-            register = measurement.target.name
-            qubit = measurement.measure.qubit.name
-            if len(self.c_registers[register]) != len(self.q_registers[qubit]):
-                raise_error(
-                    RuntimeError,
-                    f"Trying to store quantum measurements from quantum register {qubit}: "
-                    + f"{self.q_registers[qubit]} to the classical register {register} of "
-                    + f"length {len(self.c_registers[register])}, the lengths of the quantum "
-                    + "and classical registers should match.",
-                )
-            qubits = self.q_registers[qubit]
-        return qibo.gates.M(*qubits, register_name=register)
+            return self._assign_indexed_measurement(
+                measurement.target, src_label, source_qubits
+            )
+        return self._assign_register_measurement(
+            measurement.target.name, src_label, source_qubits
+        )
+
+    def _assign_indexed_measurement(
+        self, target, src_label: str, source_qubits: list[int]
+    ):
+        register = target.name.name
+        if register not in self.c_registers:
+            raise_error(ValueError, f"Undefined measurement register `{register}`.")
+        if register in self._scalar_c_registers:
+            raise_error(
+                ValueError,
+                f"Cannot index scalar classical bit `{register}`.",
+            )
+        if len(source_qubits) != 1:
+            raise_error(
+                RuntimeError,
+                f"Trying to store quantum measurements from quantum register "
+                f"{src_label}: {source_qubits} to a single classical bit of "
+                f"register {register}, the lengths of the quantum and classical "
+                "targets should match.",
+            )
+        ind = target.indices[0][0].value
+        if ind >= len(self.c_registers[register]):
+            raise_error(
+                IndexError,
+                f"Index `{ind}` is out of bounds of register `{register}`.",
+            )
+        if self.c_registers[register][ind] is not None:
+            raise_error(
+                ValueError,
+                f"Classical bit `{register}[{ind}]` is already measured.",
+            )
+        self.c_registers[register][ind] = source_qubits[0]
+        return qibo.gates.M(source_qubits[0], register_name=register)
+
+    def _assign_register_measurement(
+        self, register: str, src_label: str, source_qubits: list[int]
+    ):
+        if register not in self.c_registers:
+            raise_error(ValueError, f"Undefined measurement register `{register}`.")
+        if len(self.c_registers[register]) != len(source_qubits):
+            raise_error(
+                RuntimeError,
+                f"Trying to store quantum measurements from quantum register "
+                f"{src_label}: {source_qubits} to the classical register {register} "
+                f"of length {len(self.c_registers[register])}, the lengths of the "
+                "quantum and classical registers should match.",
+            )
+        if any(q is not None for q in self.c_registers[register]):
+            raise_error(
+                ValueError,
+                f"Classical register `{register}` already contains measurements.",
+            )
+        self.c_registers[register] = list(source_qubits)
+        return qibo.gates.M(*source_qubits, register_name=register)
 
     def _get_barrier(self, barrier):
         """Converts a :class:`openqasm3.ast.QuantumBarrier` statement
@@ -254,19 +339,44 @@ class QASMParser:
         return qibo.gates.Barrier(*qubits)
 
     def _get_qubit(self, qubit):
-        """Extracts the qubit from a :class:`openqasm3.ast.QubitDeclaration` statement."""
+        """Extracts the qubit from a :class:`openqasm3.ast.QubitDeclaration`."""
         if isinstance(qubit, openqasm3.ast.QubitDeclaration):
-            return qubit.qubit.name, qubit.size.value
+            q_size = 1 if qubit.size is None else qubit.size.value
+            return qubit.qubit.name, q_size
 
         if not isinstance(qubit, openqasm3.ast.Identifier):
-            return self.q_registers[qubit.name.name][qubit.indices[0][0].value]
+            name = qubit.name.name
+            if name in self._scalar_q_registers:
+                raise_error(ValueError, f"Cannot index scalar qubit `{name}`.")
+            return self.q_registers[name][qubit.indices[0][0].value]
 
         return qubit.name
 
-    def _get_gate(self, gate):
+    def _resolve_gate_qubits(self, gate_name: str, qubits: list) -> list[int]:
+        """Resolves scalar or single-qubit register identifiers to qubit indices."""
+        resolved = []
+        for q in qubits:
+            if isinstance(q, str):
+                if q not in self.q_registers:
+                    raise_error(KeyError, f"Undefined qubit `{q}`.")
+                reg = self.q_registers[q]
+                if len(reg) != 1:
+                    raise_error(
+                        ValueError,
+                        f"Cannot apply gate `{gate_name}` to multi-qubit "
+                        f"register `{q}` of size {len(reg)} without indexing.",
+                    )
+                resolved.append(reg[0])
+            else:
+                resolved.append(q)
+        return resolved
+
+    def _get_gate(self, gate, *, in_gate_def: bool = False):
         """Converts a :class:`openqasm3.ast.QuantumGate` statement
         into :class:`qibo.gates.Gate`."""
         qubits = [self._get_qubit(q) for q in gate.qubits]
+        if not in_gate_def:
+            qubits = self._resolve_gate_qubits(gate.name.name, qubits)
         init_args = []
         for arg in gate.arguments:
             arg = self._unroll_expression(arg)
@@ -348,7 +458,7 @@ class QASMParser:
         name = definition.name.name
         qubits = [self._get_qubit(q) for q in definition.qubits]
         args = [self._unroll_expression(expr) for expr in definition.arguments]
-        gates = [self._get_gate(gate) for gate in definition.body]
+        gates = [self._get_gate(gate, in_gate_def=True) for gate in definition.body]
         self.defined_gates.update({name: CustomQASMGate(name, gates, qubits, args)})
 
     def _merge_measurements(self, gates):
@@ -364,10 +474,17 @@ class QASMParser:
         updated_queue = []
         for gate in gates:
             if isinstance(gate, qibo.gates.M):
-                if gate.register_name in self.c_registers:
+                if gate.register_name is None:
+                    updated_queue.append(gate)
+                elif gate.register_name in self.c_registers:
+                    qubits = [
+                        q
+                        for q in self.c_registers.pop(gate.register_name)
+                        if q is not None
+                    ]
                     updated_queue.append(
                         qibo.gates.M(
-                            *self.c_registers.pop(gate.register_name),
+                            *qubits,
                             register_name=gate.register_name,
                         )
                     )
