@@ -782,3 +782,291 @@ x q[1];
 cswap q[0],q[1],q[2],q[3];"""
     with pytest.raises(ValueError):
         _ = Circuit.from_qasm(target)
+
+
+def test_from_qasm_partial_measurements(backend):
+    # Only c[1] is measured; unmeasured qubit q[0] must not be included
+    target = """OPENQASM 2.0;
+include "qelib1.inc";
+qreg q[2];
+creg c[2];
+x q[0];
+measure q[1] -> c[1];"""
+    circuit = Circuit.from_qasm(target)
+    assert circuit.measurement_tuples == {"c": (1,)}
+    result = backend.execute_circuit(circuit, nshots=100)
+    assert result.frequencies(registers=True)["c"] == {"0": 100}
+
+    # Measuring q[1] into c[0] must not collide with an unmeasured c[1] slot
+    target = """OPENQASM 2.0;
+include "qelib1.inc";
+qreg q[2];
+creg c[2];
+x q[1];
+measure q[1] -> c[0];"""
+    circuit = Circuit.from_qasm(target)
+    assert circuit.measurement_tuples == {"c": (1,)}
+    result = backend.execute_circuit(circuit, nshots=100)
+    assert result.frequencies(registers=True)["c"] == {"1": 100}
+
+    # Classical register larger than the quantum register
+    target = """OPENQASM 2.0;
+include "qelib1.inc";
+qreg q[2];
+creg c[4];
+x q[0];
+measure q[0] -> c[2];"""
+    circuit = Circuit.from_qasm(target)
+    assert circuit.measurement_tuples == {"c": (0,)}
+    result = backend.execute_circuit(circuit, nshots=100)
+    assert result.frequencies(registers=True)["c"] == {"1": 100}
+
+    # Sparse out-of-order partial measurements preserve classical-bit order
+    # and ignore unused classical registers
+    target = """OPENQASM 2.0;
+include "qelib1.inc";
+qreg q[4];
+creg unused[2];
+creg c[5];
+x q[1];
+measure q[3] -> c[4];
+measure q[1] -> c[1];"""
+    circuit = Circuit.from_qasm(target)
+    assert circuit.measurement_tuples == {"c": (1, 3)}
+    result = backend.execute_circuit(circuit, nshots=100)
+    assert result.frequencies(registers=True)["c"] == {"10": 100}
+
+
+@pytest.mark.parametrize(
+    "qasm,expected_freq",
+    [
+        (
+            """OPENQASM 2.0;
+include "qelib1.inc";
+qreg a[2];
+qreg b[2];
+creg c[2];
+x b[0];
+measure b -> c;""",
+            {"10": 100},
+        ),
+        (
+            """OPENQASM 3.0;
+include "stdgates.inc";
+qubit[2] a;
+qubit[2] b;
+bit[2] c;
+x b[1];
+c = measure b;""",
+            {"01": 100},
+        ),
+    ],
+)
+def test_from_qasm_vectorized_measurement_non_first_qreg(backend, qasm, expected_freq):
+    circuit = Circuit.from_qasm(qasm)
+    assert circuit.nqubits == 4
+    assert circuit.measurement_tuples == {"c": (2, 3)}
+    result = backend.execute_circuit(circuit, nshots=100)
+    assert result.frequencies(registers=True)["c"] == expected_freq
+
+
+@pytest.mark.parametrize(
+    "qasm",
+    [
+        """OPENQASM 3.0;
+include "stdgates.inc";
+qubit q;
+bit c;
+x q;
+measure q -> c;""",
+        """OPENQASM 3.0;
+include "stdgates.inc";
+qubit q;
+bit c;
+x q;
+c = measure q;""",
+        """OPENQASM 3.0;
+include "stdgates.inc";
+qubit q;
+x q;
+bit c = measure q;""",
+        """OPENQASM 3.0;
+include "stdgates.inc";
+qubit[1] q;
+bit c;
+x q;
+c = measure q;""",
+    ],
+)
+def test_from_qasm3_scalar_single_qubit(backend, qasm):
+    circuit = Circuit.from_qasm(qasm)
+    assert circuit.nqubits == 1
+    assert isinstance(circuit.queue[0], gates.X)
+    assert circuit.queue[0].qubits == (0,)
+    assert circuit.measurement_tuples == {"c": (0,)}
+    result = backend.execute_circuit(circuit, nshots=100)
+    assert result.frequencies(registers=True)["c"] == {"1": 100}
+
+
+def test_from_qasm3_scalar_bell_and_mixed_registers(backend):
+    # Scalar Bell state with barrier and two scalar classical bits
+    target = """OPENQASM 3.0;
+include "stdgates.inc";
+qubit q0;
+qubit q1;
+bit c0;
+bit c1;
+h q0;
+cx q0, q1;
+barrier q0, q1;
+c0 = measure q0;
+c1 = measure q1;"""
+    circuit = Circuit.from_qasm(target)
+    assert circuit.nqubits == 2
+    assert [(g.name, g.qubits) for g in circuit.queue[:3]] == [
+        ("h", (0,)),
+        ("cx", (0, 1)),
+        ("barrier", (0, 1)),
+    ]
+    assert circuit.measurement_tuples == {"c0": (0,), "c1": (1,)}
+    result = backend.execute_circuit(circuit, nshots=200)
+    samples = result.samples(registers=True)
+    backend.assert_allclose(samples["c0"], samples["c1"])
+
+    # Scalar qubits measured into an indexed classical register
+    target = """OPENQASM 3.0;
+include "stdgates.inc";
+qubit q0;
+qubit q1;
+bit[2] c;
+x q0;
+measure q0 -> c[0];
+measure q1 -> c[1];"""
+    circuit = Circuit.from_qasm(target)
+    assert circuit.measurement_tuples == {"c": (0, 1)}
+    result = backend.execute_circuit(circuit, nshots=100)
+    assert result.frequencies(registers=True)["c"] == {"10": 100}
+
+    # Indexed qubit measured into a scalar classical bit (arrow, assignment, initializer)
+    for meas_stmt in (
+        "bit c;\nmeasure q[1] -> c;",
+        "bit c;\nc = measure q[1];",
+        "bit c = measure q[1];",
+    ):
+        target = f"""OPENQASM 3.0;
+include "stdgates.inc";
+qubit[2] q;
+x q[1];
+{meas_stmt}"""
+        circuit = Circuit.from_qasm(target)
+        assert circuit.measurement_tuples == {"c": (1,)}
+        result = backend.execute_circuit(circuit, nshots=100)
+        assert result.frequencies(registers=True)["c"] == {"1": 100}
+
+    # Vectorized declaration initializer and mixed scalar/indexed controlled gates
+    target = """OPENQASM 3.0;
+include "stdgates.inc";
+qubit q0;
+qubit[2] q;
+x q0;
+x q[0];
+ccx q0, q[0], q[1];
+cswap q0, q[0], q[1];
+barrier q0, q[1];
+bit[2] c = measure q;"""
+    circuit = Circuit.from_qasm(target)
+    assert circuit.nqubits == 3
+    assert isinstance(circuit.queue[2], gates.TOFFOLI)
+    assert circuit.queue[2].qubits == (0, 1, 2)
+    assert isinstance(circuit.queue[3], gates.SWAP)
+    assert circuit.queue[3].control_qubits == (0,)
+    assert circuit.queue[3].target_qubits == (1, 2)
+    assert isinstance(circuit.queue[4], gates.Barrier)
+    assert circuit.queue[4].qubits == (0, 2)
+    assert circuit.measurement_tuples == {"c": (1, 2)}
+
+    # Targetless OpenQASM 3.0 measurement
+    target = """OPENQASM 3.0;
+include "stdgates.inc";
+qubit q;
+x q;
+measure q;"""
+    circuit = Circuit.from_qasm(target)
+    assert circuit.measurement_tuples == {"register0": (0,)}
+    result = backend.execute_circuit(circuit, nshots=100)
+    assert result.frequencies(registers=True)["register0"] == {"1": 100}
+
+
+def test_from_qasm3_scalar_gate_definition_shadowing(backend):
+    # Formal parameter `q` inside `gate flip q` must shadow global scalar `qubit q`
+    qasm_r = """OPENQASM 3.0;
+include "stdgates.inc";
+qubit q;
+qubit r;
+gate flip q { x q; }
+flip r;"""
+    circuit_r = Circuit.from_qasm(qasm_r)
+    backend.assert_allclose(
+        backend.execute_circuit(circuit_r).probabilities(), [0.0, 1.0, 0.0, 0.0]
+    )
+
+    qasm_q = """OPENQASM 3.0;
+include "stdgates.inc";
+qubit q;
+qubit r;
+gate flip q { x q; }
+flip q;"""
+    circuit_q = Circuit.from_qasm(qasm_q)
+    backend.assert_allclose(
+        backend.execute_circuit(circuit_q).probabilities(), [0.0, 0.0, 1.0, 0.0]
+    )
+
+
+@pytest.mark.parametrize(
+    "qasm,exc",
+    [
+        # Undefined classical register in vectorized measurement
+        ("OPENQASM 2.0;\nqreg q[2];\ncreg a[2];\nmeasure q -> b;", ValueError),
+        # Undefined quantum register in measurement
+        ("OPENQASM 2.0;\nqreg q[2];\ncreg a[2];\nmeasure b -> a;", KeyError),
+        # Undefined scalar qubit in gate
+        ("OPENQASM 3.0;\nqubit q;\nh undef;", KeyError),
+        # Multi-qubit register passed unindexed to gate
+        ("OPENQASM 2.0;\nqreg q[2];\nh q;", ValueError),
+        # Indexing a scalar qubit
+        ("OPENQASM 3.0;\nqubit q;\nh q[0];", ValueError),
+        # Indexing a scalar classical bit
+        ("OPENQASM 3.0;\nqubit q;\nbit c;\nmeasure q -> c[0];", ValueError),
+        # Multi-qubit register into single indexed classical bit
+        ("OPENQASM 3.0;\nqubit[2] q;\nbit[2] c;\nmeasure q -> c[0];", RuntimeError),
+        # Multi-qubit register into scalar classical bit
+        ("OPENQASM 3.0;\nqubit[2] q;\nbit c;\nmeasure q -> c;", RuntimeError),
+        # Scalar qubit into multi-bit classical register
+        ("OPENQASM 3.0;\nqubit q;\nbit[2] c;\nmeasure q -> c;", RuntimeError),
+        # Single indexed qubit into multi-bit classical register
+        ("OPENQASM 3.0;\nqubit[2] q;\nbit[2] c;\nmeasure q[0] -> c;", RuntimeError),
+        # Overwriting an already-measured classical bit
+        (
+            (
+                "OPENQASM 2.0;\nqreg q[2];\ncreg c[2];\n"
+                "measure q[0] -> c[0];\nmeasure q[1] -> c[0];"
+            ),
+            ValueError,
+        ),
+        # Overwriting a classical register with a second measurement
+        (
+            (
+                "OPENQASM 2.0;\nqreg a[2];\nqreg b[2];\ncreg c[2];\n"
+                "measure a -> c;\nmeasure b -> c;"
+            ),
+            ValueError,
+        ),
+        # Unsupported non-bit classical declaration
+        ("OPENQASM 3.0;\nqubit q;\nint[32] x;", RuntimeError),
+        # Unsupported non-measurement classical initializer
+        ("OPENQASM 3.0;\nqubit q;\nbit c = 0;", RuntimeError),
+    ],
+)
+def test_from_qasm3_invalid_scalars_and_measurements(qasm, exc):
+    with pytest.raises(exc):
+        Circuit.from_qasm(qasm)
