@@ -1206,7 +1206,9 @@ class Circuit:
                     NotImplementedError,
                     "`unitary` method not implemented for circuits that contain noise channels.",
                 )
-            elif not isinstance(gate, (gates.SpecialGate, gates.M)):
+            elif isinstance(gate, gates.FusedGate) or not isinstance(
+                gate, (gates.SpecialGate, gates.M)
+            ):
                 fgate.append(gate)
         return fgate.matrix(backend)
 
