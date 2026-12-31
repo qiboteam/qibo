@@ -354,6 +354,26 @@ def test_thermal_relaxation_channel_kraus(backend, t_1, t_2, excpop):
     backend.assert_allclose(final_state, target_state, atol=1e-8)
 
 
+@pytest.mark.parametrize("qubit", [0, 1, 2])
+@pytest.mark.parametrize("t_1,t_2", [(0.8, 0.5), (0.5, 0.8)])
+def test_thermal_relaxation_channel_target_qubit(backend, t_1, t_2, qubit):
+    """Check that ``gates.ThermalRelaxationChannel`` only acts on its target qubit."""
+    nqubits = 3
+    initial_state = random_density_matrix(2**nqubits, seed=1, backend=backend)
+    gate = gates.ThermalRelaxationChannel(qubit, [t_1, t_2, 1.0, 0.4])
+    final_state = gate.apply(backend, backend.copy(initial_state), nqubits)
+
+    target_state = 0
+    for op in gate.gates:
+        operator = backend.kron(
+            backend.kron(backend.identity(2**qubit), backend.cast(op.matrix(backend))),
+            backend.identity(2 ** (nqubits - qubit - 1)),
+        )
+        target_state += operator @ initial_state @ backend.dagger(operator)
+
+    backend.assert_allclose(final_state, target_state, atol=1e-8)
+
+
 @pytest.mark.parametrize(
     "params",
     [
