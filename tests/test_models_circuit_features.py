@@ -47,6 +47,36 @@ def test_circuit_unitary_bigger(backend, with_measurement):
     backend.assert_allclose(final_matrix, target_matrix)
 
 
+def test_circuit_unitary_fused_gates(backend):
+    """Check that ``FusedGate`` objects in the queue contribute to the unitary."""
+    circuit = Circuit(3)
+    circuit.add(gates.H(0))
+    circuit.add(gates.CNOT(0, 1))
+    circuit.add(gates.RX(2, 0.3))
+    circuit.add(gates.CZ(1, 2))
+    circuit.add(gates.RY(0, 0.5).controlled_by(2))
+    fused_circuit = circuit.fuse()
+    assert any(isinstance(gate, gates.FusedGate) for gate in fused_circuit.queue)
+    backend.assert_allclose(
+        fused_circuit.unitary(backend), circuit.unitary(backend), atol=1e-8
+    )
+
+
+def test_circuit_unitary_qasm_gate_definition(backend):
+    """Check the unitary of a circuit with a gate defined in the QASM code."""
+    circuit = Circuit.from_qasm("""OPENQASM 2.0;
+include "qelib1.inc";
+gate bell a,b { h a; cx a,b; }
+qreg q[2];
+bell q[0],q[1];""")
+    target_circuit = Circuit(2)
+    target_circuit.add(gates.H(0))
+    target_circuit.add(gates.CNOT(0, 1))
+    backend.assert_allclose(
+        circuit.unitary(backend), target_circuit.unitary(backend), atol=1e-8
+    )
+
+
 def test_circuit_unitary_and_inverse_with_noise_channel(backend):
     circuit = Circuit(2)
     circuit.add(gates.H(0))
